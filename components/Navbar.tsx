@@ -1,13 +1,54 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { Flame, PlusCircle, Search, ShieldCheck, Menu, X, Sparkles, LayoutDashboard } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import {
+  Flame,
+  PlusCircle,
+  Search,
+  ShieldCheck,
+  Menu,
+  X,
+  Sparkles,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
 
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+
+  useEffect(() => {
+    let activo = true;
+
+    supabase.auth.getUser().then(({ data }) => {
+      if (activo) setIsLoggedIn(Boolean(data.user && !data.user.is_anonymous));
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIsLoggedIn(Boolean(session?.user && !session.user.is_anonymous));
+    });
+
+    return () => {
+      activo = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [supabase]);
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setIsLoggedIn(false);
+    setMobileMenuOpen(false);
+    router.refresh();
+  };
+
+  const loginLink = '/login?next=/publicar';
 
   return (
     <>
@@ -74,6 +115,23 @@ export default function Navbar() {
 
           {/* Action Button */}
           <div className="hidden md:flex items-center gap-3">
+            {isLoggedIn ? (
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Cerrar sesión</span>
+              </button>
+            ) : (
+              <Link
+                href={loginLink}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-zinc-200 hover:text-white hover:bg-white/5 transition-colors"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Iniciar sesión</span>
+              </Link>
+            )}
             <Link
               href="/publicar"
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-rose-600 hover:from-brand-500 hover:to-rose-500 text-white font-medium text-sm shadow-md shadow-brand-600/25 transition-all hover:scale-[1.02] active:scale-[0.98]"
@@ -96,6 +154,24 @@ export default function Navbar() {
         {/* Mobile Dropdown Menu */}
         {mobileMenuOpen && (
           <div className="md:hidden pt-4 pb-3 border-t border-white/10 mt-3 flex flex-col gap-3">
+            {isLoggedIn ? (
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-left text-zinc-200 hover:bg-white/5 font-medium"
+              >
+                <LogOut className="w-4 h-4" />
+                Cerrar sesión
+              </button>
+            ) : (
+              <Link
+                href={loginLink}
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-brand-400 hover:bg-white/5 font-medium"
+              >
+                <LogIn className="w-4 h-4" />
+                Iniciar sesión
+              </Link>
+            )}
             <Link
               href="/"
               onClick={() => setMobileMenuOpen(false)}

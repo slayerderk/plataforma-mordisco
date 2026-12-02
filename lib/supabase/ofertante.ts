@@ -16,3 +16,10 @@ export async function requireOfertanteSession(
 
   return user;
 }
+
+// Verificar si el usuario actual es admin.
+// Usa la RPC security definer que ya está en la base de datos.
+export async function es_admin(supabase: SupabaseClient) {
+  const { data } = await supabase.rpc('es_admin');
+  return data === true;
+}

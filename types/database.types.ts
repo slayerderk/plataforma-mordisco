@@ -57,6 +57,7 @@ export type Database = {
           modalidad: string
           permitir_comentarios: boolean | null
           plan_id: string | null
+          publico_objetivo: string
           titulo: string
           total_clics_telegram: number | null
           total_clics_whatsapp: number | null
@@ -79,6 +80,7 @@ export type Database = {
           modalidad: string
           permitir_comentarios?: boolean | null
           plan_id?: string | null
+          publico_objetivo?: string
           titulo: string
           total_clics_telegram?: number | null
           total_clics_whatsapp?: number | null
@@ -101,6 +103,7 @@ export type Database = {
           modalidad?: string
           permitir_comentarios?: boolean | null
           plan_id?: string | null
+          publico_objetivo?: string
           titulo?: string
           total_clics_telegram?: number | null
           total_clics_whatsapp?: number | null
@@ -481,8 +484,10 @@ export type Database = {
           id: string
           nombre_comercial: string
           otp_expira: string | null
+          publico_objetivo: string
           rol: string | null
           telefono: string
+          telefono_pendiente: string | null
           telefono_verificado: boolean | null
           updated_at: string | null
         }
@@ -492,8 +497,10 @@ export type Database = {
           id: string
           nombre_comercial: string
           otp_expira?: string | null
+          publico_objetivo?: string
           rol?: string | null
           telefono: string
+          telefono_pendiente?: string | null
           telefono_verificado?: boolean | null
           updated_at?: string | null
         }
@@ -503,8 +510,10 @@ export type Database = {
           id?: string
           nombre_comercial?: string
           otp_expira?: string | null
+          publico_objetivo?: string
           rol?: string | null
           telefono?: string
+          telefono_pendiente?: string | null
           telefono_verificado?: boolean | null
           updated_at?: string | null
         }
@@ -519,6 +528,7 @@ export type Database = {
           es_destacado: boolean | null
           id: string
           limite_fotos: number
+          limite_anuncios: number | null
           nombre: string
           orden: number | null
           precio: number
@@ -531,6 +541,7 @@ export type Database = {
           es_destacado?: boolean | null
           id?: string
           limite_fotos?: number
+          limite_anuncios?: number | null
           nombre: string
           orden?: number | null
           precio?: number
@@ -543,6 +554,7 @@ export type Database = {
           es_destacado?: boolean | null
           id?: string
           limite_fotos?: number
+          limite_anuncios?: number | null
           nombre?: string
           orden?: number | null
           precio?: number
@@ -580,6 +592,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      activar_anuncio_con_cupon: {
+        Args: {
+          p_anuncio_id: string
+          p_plan_id: string
+          p_cupon_codigo?: string
+          p_metodo?: string
+        }
+        Returns: Json
+      }
       aprobar_pago_con_vigencia: {
         Args: { p_origen?: string; p_pago_id: string }
         Returns: Json
@@ -594,6 +615,10 @@ export type Database = {
           visitante_id: string | null
           visitante_nombre: string | null
         }[]
+      }
+      registrar_clic_anuncio: {
+        Args: { p_anuncio_id: string; p_tipo: string }
+        Returns: Json
       }
       registrar_visita_anuncio: {
         Args: { p_anuncio_id: string }

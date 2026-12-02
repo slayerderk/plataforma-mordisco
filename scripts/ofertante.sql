@@ -427,7 +427,7 @@ begin
     from public.pagos
     where anuncio_id = p_anuncio_id
       and estado = 'aprobado'
-  ) then
+  ) and not public.es_admin() then
     return jsonb_build_object('ok', false, 'error', 'sin_pago_aprobado');
   end if;
 

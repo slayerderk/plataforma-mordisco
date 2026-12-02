@@ -27,6 +27,11 @@ yarn-error.log*
 .env.*
 !.env.example
 
+# artifacts temporales locales
+.tmp-*
+dev.log
+*.bak
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

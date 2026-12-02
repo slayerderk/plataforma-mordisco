@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
+import { aprobarPago } from '@/lib/pagos';
 
 const supabase =
   createServiceClient() ||
@@ -61,15 +62,15 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // 2. Ejecutar la función PostgreSQL de activación precisa
-  const { data: rpcResult, error: rpcError } = await supabase.rpc('aprobar_pago_con_vigencia', {
-    p_pago_id: pago.id,
-    p_origen: 'whatsapp_magic_link',
-  });
-
-  if (rpcError) {
+  // 2. Activar el pago con la lógica de servidor compartida.
+  const service = createServiceClient();
+  if (!service) {
     return new NextResponse(
-      renderHtml('Error al Activar', `Hubo un error al activar el pago: ${rpcError.message}`, false),
+      renderHtml(
+        'Configuración incompleta',
+        'Falta SUPABASE_SERVICE_ROLE_KEY para aprobar pagos desde el enlace mágico.',
+        false
+      ),
       {
         status: 500,
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
@@ -77,11 +78,13 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (!rpcResult?.ok && !rpcResult?.success) {
+  const resultado = await aprobarPago(service, pago.id, null, 'whatsapp_magic_link');
+
+  if (!resultado.ok) {
     return new NextResponse(
       renderHtml(
         'No se pudo aprobar el pago',
-        `El pago no se activó: ${rpcResult?.error || rpcResult?.message || 'resultado inválido'}.`,
+        `El pago no se activó: ${resultado.error || 'resultado inválido'}.`,
         false
       ),
       {
@@ -91,8 +94,8 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const vigencia = rpcResult?.vigente_hasta
-    ? new Date(rpcResult.vigente_hasta).toLocaleString('es-PE', {
+  const vigencia = resultado.vigenteHasta
+    ? new Date(resultado.vigenteHasta).toLocaleString('es-PE', {
         dateStyle: 'full',
         timeStyle: 'medium',
       })

@@ -2,38 +2,36 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Search, MapPin, Globe, Sparkles, Filter, ChevronRight, CheckCircle2, Layers } from 'lucide-react';
+import { Search, MapPin, Globe, Sparkles, ChevronRight, CheckCircle2, Layers } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import AdCard from '@/components/AdCard';
+import LocationCombobox from '@/components/LocationCombobox';
+import { normalizarTexto, useUbigeo, type UbigeoOption } from '@/lib/ubigeo';
 import { formatPrice, getPlanBeneficios } from '@/lib/utils';
 
 export default function HomePage() {
   const supabase = createClient();
+  const { options: ubicaciones, districtById, loading: cargandoUbigeo, error: ubigeoError } = useUbigeo();
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState('');
   const [modalidadFilter, setModalidadFilter] = useState<'todos' | 'presencial' | 'virtual'>('todos');
-  const [selectedDep, setSelectedDep] = useState('');
-  const [selectedProv, setSelectedProv] = useState('');
-  const [selectedDist, setSelectedDist] = useState('');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
+  const [selectedLocation, setSelectedLocation] = useState<UbigeoOption | null>(null);
   const [selectedEtiqueta, setSelectedEtiqueta] = useState<string | null>(null);
 
   // Data from Supabase
-  const [departamentos, setDepartamentos] = useState<any[]>([]);
-  const [provincias, setProvincias] = useState<any[]>([]);
-  const [distritos, setDistritos] = useState<any[]>([]);
   const [etiquetas, setEtiquetas] = useState<any[]>([]);
   const [planes, setPlanes] = useState<any[]>([]);
   const [anuncios, setAnuncios] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Initial Data Load (Departamentos, Etiquetas, Planes, Anuncios)
+  // Initial Data Load (Etiquetas, Planes, Anuncios)
   useEffect(() => {
     async function initData() {
       setLoading(true);
 
-      const [depsRes, etqsRes, planesRes, adsRes] = await Promise.all([
-        supabase.from('departamentos').select('id, name').order('name'),
+      const [etqsRes, planesRes, adsRes] = await Promise.all([
         supabase.from('etiquetas').select('id, nombre').eq('activo', true).order('orden'),
         supabase.from('planes').select('*').eq('activo', true).order('orden'),
         supabase
@@ -50,7 +48,6 @@ export default function HomePage() {
           .order('ultima_republicacion', { ascending: false }),
       ]);
 
-      if (depsRes.data) setDepartamentos(depsRes.data);
       if (etqsRes.data) setEtiquetas(etqsRes.data);
       if (planesRes.data) setPlanes(planesRes.data);
       if (adsRes.data) setAnuncios(adsRes.data);
@@ -61,57 +58,50 @@ export default function HomePage() {
     initData();
   }, []);
 
-  // Cascade Provincias when Departamento changes
+  // Recordar el último filtro de audiencia del visitante (Mujeres por defecto).
   useEffect(() => {
-    if (!selectedDep) {
-      setProvincias([]);
-      setSelectedProv('');
-      setDistritos([]);
-      setSelectedDist('');
-      return;
+    try {
+      const guardado = window.localStorage.getItem('mordisco_publico_objetivo');
+      if (guardado === 'hombres' || guardado === 'mujeres') {
+        setPublicoObjetivo(guardado);
+      }
+    } catch {
+      // Ignorar navegadores con almacenamiento bloqueado.
     }
+  }, []);
 
-    supabase
-      .from('provincias')
-      .select('id, name')
-      .eq('department_id', selectedDep)
-      .order('name')
-      .then(({ data }) => {
-        if (data) setProvincias(data);
-        setSelectedProv('');
-        setDistritos([]);
-        setSelectedDist('');
-      });
-  }, [selectedDep]);
-
-  // Cascade Distritos when Provincia changes
-  useEffect(() => {
-    if (!selectedProv) {
-      setDistritos([]);
-      setSelectedDist('');
-      return;
+  const cambiarPublicoObjetivo = (valor: 'hombres' | 'mujeres') => {
+    setPublicoObjetivo(valor);
+    try {
+      window.localStorage.setItem('mordisco_publico_objetivo', valor);
+    } catch {
+      // Ignorar navegadores con almacenamiento bloqueado.
     }
-
-    supabase
-      .from('distritos')
-      .select('id, name')
-      .eq('province_id', selectedProv)
-      .order('name')
-      .then(({ data }) => {
-        if (data) setDistritos(data);
-        setSelectedDist('');
-      });
-  }, [selectedProv]);
+  };
 
   // Client-side Filtering
   const filteredAnuncios = anuncios.filter((ad) => {
+    // 0. Público objetivo (por defecto Mujeres)
+    if (ad.publico_objetivo && ad.publico_objetivo !== publicoObjetivo) return false;
+
     // 1. Modalidad
     if (modalidadFilter === 'presencial' && ad.modalidad !== 'presencial') return false;
     if (modalidadFilter === 'virtual' && ad.modalidad !== 'virtual') return false;
 
-    // 2. Ubicación (si seleccionó distrito)
-    if (selectedDist && ad.modalidad === 'presencial' && ad.distrito_id !== selectedDist) {
-      return false;
+    // 2. Ubicación por departamento, provincia o distrito
+    if (selectedLocation && ad.modalidad === 'presencial') {
+      const meta = ad.distrito_id ? districtById.get(ad.distrito_id) : null;
+      if (!meta) return false;
+
+      if (selectedLocation.level === 'departamento' && meta.departmentId !== selectedLocation.departmentId) {
+        return false;
+      }
+      if (selectedLocation.level === 'provincia' && meta.provinceId !== selectedLocation.provinceId) {
+        return false;
+      }
+      if (selectedLocation.level === 'distrito' && meta.id !== selectedLocation.id) {
+        return false;
+      }
     }
 
     // 3. Etiqueta seleccionada
@@ -120,10 +110,19 @@ export default function HomePage() {
       if (!etiquetasAd.includes(selectedEtiqueta)) return false;
     }
 
-    // 4. Palabra clave
-    if (searchTerm.trim()) {
-      const matchText = (ad.titulo + ' ' + ad.descripcion).toLowerCase();
-      if (!matchText.includes(searchTerm.toLowerCase())) return false;
+    // 4. Palabra clave (incluye ubicación y etiquetas para búsquedas rápidas)
+    const term = normalizarTexto(searchTerm);
+    if (term) {
+      const meta = ad.distrito_id ? districtById.get(ad.distrito_id) : null;
+      const etiquetasTexto = (ad.anuncio_etiquetas || [])
+        .flatMap((rel: any) => (rel.etiquetas?.nombre ? [rel.etiquetas.nombre] : []))
+        .join(' ');
+      const matchText = normalizarTexto(
+        [ad.titulo, ad.descripcion, meta?.path, etiquetasTexto, ad.modalidad].filter(Boolean).join(' ')
+      );
+
+      const tokens = term.split(' ').filter(Boolean);
+      if (!tokens.every((token) => matchText.includes(token))) return false;
     }
 
     return true;
@@ -158,7 +157,7 @@ export default function HomePage() {
                 <Search className="w-5 h-5 text-zinc-400 absolute left-3.5 top-3.5" />
                 <input
                   type="text"
-                  placeholder="¿Qué servicio o persona estás buscando?..."
+                  placeholder="¿Qué servicio o persona buscas? (ej. masajes, Pillco Marca...)"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full bg-dark-900 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500 transition-colors"
@@ -196,52 +195,46 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* UBIGEO Dropdowns (Visible when presencial or todos) */}
+            {/* Público objetivo: por defecto se muestran servicios para Mujeres */}
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/5">
+              <span className="text-[11px] font-semibold text-zinc-400">Servicios para:</span>
+              <button
+                type="button"
+                onClick={() => cambiarPublicoObjetivo('mujeres')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  publicoObjetivo === 'mujeres'
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'bg-white/5 hover:bg-white/10 text-zinc-300'
+                }`}
+              >
+                Mujeres
+              </button>
+              <button
+                type="button"
+                onClick={() => cambiarPublicoObjetivo('hombres')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  publicoObjetivo === 'hombres'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'bg-white/5 hover:bg-white/10 text-zinc-300'
+                }`}
+              >
+                Hombres
+              </button>
+              <span className="text-[10px] text-zinc-500 ml-auto hidden sm:inline">
+                Cambia el filtro si buscas algo distinto.
+              </span>
+            </div>
+
+            {/* Búsqueda de ubicación en un solo campo (departamento, provincia o distrito) */}
             {modalidadFilter !== 'virtual' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-white/5">
-                {/* Departamento */}
-                <select
-                  value={selectedDep}
-                  onChange={(e) => setSelectedDep(e.target.value)}
-                  className="bg-dark-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500"
-                >
-                  <option value="">Todos los Departamentos</option>
-                  {departamentos.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-
-                {/* Provincia */}
-                <select
-                  value={selectedProv}
-                  onChange={(e) => setSelectedProv(e.target.value)}
-                  disabled={!selectedDep}
-                  className="bg-dark-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500 disabled:opacity-40"
-                >
-                  <option value="">Todas las Provincias</option>
-                  {provincias.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-
-                {/* Distrito */}
-                <select
-                  value={selectedDist}
-                  onChange={(e) => setSelectedDist(e.target.value)}
-                  disabled={!selectedProv}
-                  className="bg-dark-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500 disabled:opacity-40"
-                >
-                  <option value="">Todos los Distritos</option>
-                  {distritos.map((dist) => (
-                    <option key={dist.id} value={dist.id}>
-                      {dist.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="pt-2 border-t border-white/5">
+                <LocationCombobox
+                  options={ubicaciones}
+                  value={selectedLocation}
+                  onChange={setSelectedLocation}
+                  loading={cargandoUbigeo}
+                  error={ubigeoError}
+                />
               </div>
             )}
 
@@ -304,10 +297,9 @@ export default function HomePage() {
               onClick={() => {
                 setSearchTerm('');
                 setModalidadFilter('todos');
-                setSelectedDep('');
-                setSelectedProv('');
-                setSelectedDist('');
+                setSelectedLocation(null);
                 setSelectedEtiqueta(null);
+                cambiarPublicoObjetivo('mujeres');
               }}
               className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
             >
@@ -323,7 +315,10 @@ export default function HomePage() {
                 titulo={ad.titulo}
                 edad={ad.edad}
                 modalidad={ad.modalidad}
-                distrito_nombre={ad.distrito?.name}
+                distrito_nombre={
+                  (ad.distrito_id ? districtById.get(ad.distrito_id)?.path : null) ||
+                  ad.distrito?.name
+                }
                 fotos={ad.fotos || []}
                 es_vip={ad.es_vip}
                 total_likes={ad.total_likes}
@@ -376,8 +371,19 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <div className="text-xs text-zinc-300 font-medium mb-4 pb-3 border-b border-white/10">
-                  Límite de fotos: <span className="font-bold text-white">{plan.limite_fotos} fotos</span>
+                <div className="text-xs text-zinc-300 font-medium mb-4 pb-3 border-b border-white/10 space-y-1">
+                  <div>
+                    Límite de fotos:{' '}
+                    <span className="font-bold text-white">{plan.limite_fotos} fotos</span>
+                  </div>
+                  <div>
+                    Anuncios incluidos:{' '}
+                    <span className="font-bold text-white">
+                      {plan.limite_anuncios == null
+                        ? 'Ilimitados'
+                        : `${plan.limite_anuncios} anuncio${Number(plan.limite_anuncios) === 1 ? '' : 's'}`}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Benefits List */}

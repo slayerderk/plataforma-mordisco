@@ -5,7 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, Upload, Sparkles, Check, ArrowRight, ShieldCheck, MapPin, Globe, Image as ImageIcon } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { requireOfertanteSession } from '@/lib/supabase/ofertante';
+import { normalizarTelefonoPeru } from '@/lib/whatsapp';
 import { compressImageToWebP, formatPrice } from '@/lib/utils';
+
+function telefonoLocal(valor: string) {
+  const digitos = String(valor || '').replace(/\D/g, '');
+  return digitos.length === 11 && digitos.startsWith('51') ? digitos.slice(2) : digitos;
+}
 
 export default function PublicarPage() {
   return (
@@ -34,6 +40,7 @@ function PublicarContent() {
   const [descripcion, setDescripcion] = useState('');
   const [edad, setEdad] = useState<number | ''>(22);
   const [modalidad, setModalidad] = useState<'presencial' | 'virtual'>('presencial');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
   const [permitirComentarios, setPermitirComentarios] = useState(true);
 
   // UBIGEO
@@ -49,15 +56,26 @@ function PublicarContent() {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [planes, setPlanes] = useState<any[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [limiteGratisAlcanzado, setLimiteGratisAlcanzado] = useState(false);
 
-  // OTP verification
+  // Sesión y verificación
+  const [cargandoPerfil, setCargandoPerfil] = useState(true);
   const [perfilId, setPerfilId] = useState('');
+  const [telefonoOriginal, setTelefonoOriginal] = useState('');
+  const [telefonoVerificadoPerfil, setTelefonoVerificadoPerfil] = useState(false);
+  const [editandoTelefono, setEditandoTelefono] = useState(false);
   const [otpEnviado, setOtpEnviado] = useState(false);
   const [otpInput, setOtpInput] = useState('');
   const [otpDebugCode, setOtpDebugCode] = useState('');
   const [otpEnviando, setOtpEnviando] = useState(false);
   const [otpVerificando, setOtpVerificando] = useState(false);
-  const [telefonoVerificado, setTelefonoVerificado] = useState(false);
+  const [error, setError] = useState('');
+
+  const telefonoActual = telefonoLocal(telefono);
+  const telefonoVerificado =
+    telefonoVerificadoPerfil &&
+    telefonoActual.length === 9 &&
+    telefonoActual === telefonoOriginal;
 
   // Photos
   const [photos, setPhotos] = useState<File[]>([]);
@@ -65,33 +83,102 @@ function PublicarContent() {
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [pesoMaxFotoMb, setPesoMaxFotoMb] = useState(5);
 
   useEffect(() => {
     async function loadInitial() {
-      const [depsRes, tagsRes, planesRes] = await Promise.all([
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user || user.is_anonymous) {
+        const next = planParam ? `/publicar?plan=${planParam}` : '/publicar';
+        router.replace(`/login?mode=register&next=${encodeURIComponent(next)}`);
+        return;
+      }
+
+      setPerfilId(user.id);
+
+      const [depsRes, tagsRes, planesRes, perfilRes, configRes] = await Promise.all([
         supabase.from('departamentos').select('id, name').order('name'),
         supabase.from('etiquetas').select('id, nombre').eq('activo', true).order('orden'),
         supabase.from('planes').select('*').eq('activo', true).order('orden'),
+        supabase
+          .from('perfiles')
+          .select('nombre_comercial, telefono, telefono_verificado, publico_objetivo')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('configuracion_admin')
+          .select('peso_max_foto_mb')
+          .eq('id', 1)
+          .maybeSingle(),
       ]);
 
       if (depsRes.data) setDepartamentos(depsRes.data);
       if (tagsRes.data) setAllTags(tagsRes.data);
+      if (configRes.data?.peso_max_foto_mb) {
+        setPesoMaxFotoMb(Number(configRes.data.peso_max_foto_mb) || 5);
+      }
       if (planesRes.data) {
-        setPlanes(planesRes.data);
-        const planSolicitado = planParam
-          ? planesRes.data.find((plan) => plan.id === planParam)
-          : undefined;
+        const planesData = planesRes.data;
+        setPlanes(planesData);
 
-        if (planSolicitado) {
+        const planGratis = planesData.find(
+          (plan) => Number(plan.precio) === 0 && plan.limite_anuncios != null
+        );
+        let alcanzado = false;
+
+        if (planGratis) {
+          const { count } = await supabase
+            .from('anuncios')
+            .select('id', { count: 'exact', head: true })
+            .eq('usuario_id', user.id)
+            .eq('plan_id', planGratis.id);
+
+          alcanzado = Number(count || 0) >= Number(planGratis.limite_anuncios);
+        }
+
+        setLimiteGratisAlcanzado(alcanzado);
+
+        const planSolicitado = planParam
+          ? planesData.find((plan) => plan.id === planParam)
+          : undefined;
+        const planPagoMasBarato = [...planesData]
+          .filter((plan) => Number(plan.precio) > 0)
+          .sort((a, b) => Number(a.precio) - Number(b.precio))[0];
+        const solicitadoBloqueado =
+          Boolean(planSolicitado) && alcanzado && planSolicitado?.id === planGratis?.id;
+
+        if (solicitadoBloqueado) {
+          if (planPagoMasBarato) setSelectedPlanId(planPagoMasBarato.id);
+          setErrorMsg(
+            'Ya usaste tu anuncio gratuito. Elige un plan de pago para publicar otro.'
+          );
+        } else if (planSolicitado) {
           setSelectedPlanId(planSolicitado.id);
-        } else if (planesRes.data.length > 0) {
-          setSelectedPlanId(planesRes.data[0].id);
+        } else if (alcanzado && planPagoMasBarato) {
+          setSelectedPlanId(planPagoMasBarato.id);
+        } else if (planesData.length > 0) {
+          setSelectedPlanId(planesData[0].id);
         }
 
         if (planParam && !planSolicitado) {
           setErrorMsg('El plan indicado no está disponible; se seleccionó el primero.');
         }
       }
+
+      // Precargar los datos del ofertante para no volver a pedirlos.
+      const perfil = perfilRes.data;
+      if (perfil?.nombre_comercial) setNombreComercial(perfil.nombre_comercial);
+      setPublicoObjetivo(perfil?.publico_objetivo === 'hombres' ? 'hombres' : 'mujeres');
+
+      const telefonoGuardado = telefonoLocal(perfil?.telefono || user.phone || '');
+      setTelefono(telefonoGuardado);
+      setTelefonoOriginal(telefonoGuardado);
+      setTelefonoVerificadoPerfil(Boolean(perfil?.telefono_verificado));
+
+      setCargandoPerfil(false);
     }
     loadInitial();
   }, []);
@@ -100,11 +187,25 @@ function PublicarContent() {
     if (!planParam || planes.length === 0) return;
 
     const planSolicitado = planes.find((plan) => plan.id === planParam);
-    if (planSolicitado) {
-      setSelectedPlanId(planSolicitado.id);
-      setErrorMsg('');
+    if (!planSolicitado) return;
+
+    const planGratis = planes.find(
+      (plan) => Number(plan.precio) === 0 && plan.limite_anuncios != null
+    );
+
+    if (limiteGratisAlcanzado && planSolicitado.id === planGratis?.id) {
+      const planPagoMasBarato = [...planes]
+        .filter((plan) => Number(plan.precio) > 0)
+        .sort((a, b) => Number(a.precio) - Number(b.precio))[0];
+
+      if (planPagoMasBarato) setSelectedPlanId(planPagoMasBarato.id);
+      setErrorMsg('Ya usaste tu anuncio gratuito. Elige un plan de pago para publicar otro.');
+      return;
     }
-  }, [planParam, planes]);
+
+    setSelectedPlanId(planSolicitado.id);
+    setErrorMsg('');
+  }, [planParam, planes, limiteGratisAlcanzado]);
 
   // Cascade Provincias
   useEffect(() => {
@@ -174,15 +275,29 @@ function PublicarContent() {
     try {
       const compressedFiles: File[] = [];
       const newPreviews: string[] = [];
+      const maxBytes = pesoMaxFotoMb * 1024 * 1024;
+      const rechazadas: string[] = [];
 
       for (const file of files) {
         const webpFile = await compressImageToWebP(file);
+
+        if (webpFile.size > maxBytes) {
+          rechazadas.push(file.name);
+          continue;
+        }
+
         compressedFiles.push(webpFile);
         newPreviews.push(URL.createObjectURL(webpFile));
       }
 
       setPhotos([...photos, ...compressedFiles]);
       setPhotoPreviews([...photoPreviews, ...newPreviews]);
+
+      if (rechazadas.length > 0) {
+        setErrorMsg(
+          `Estas fotos superan el máximo de ${pesoMaxFotoMb} MB por imagen: ${rechazadas.join(', ')}`
+        );
+      }
     } catch (err: any) {
       setErrorMsg('Error al procesar imágenes: ' + err.message);
     } finally {
@@ -201,9 +316,9 @@ function PublicarContent() {
     setOtpEnviando(true);
 
     try {
-      const cleanTel = telefono.replace(/\D/g, '');
-      if (cleanTel.length < 9) {
-        throw new Error('Ingresa un número de WhatsApp válido.');
+      const telefonoNormalizado = normalizarTelefonoPeru(telefono);
+      if (!/^51\d{9}$/.test(telefonoNormalizado)) {
+        throw new Error('Ingresa un número de celular peruano válido (9 dígitos).');
       }
 
       const user = await requireOfertanteSession(supabase, router, '/publicar');
@@ -211,7 +326,7 @@ function PublicarContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          telefono: cleanTel,
+          telefono: telefonoNormalizado,
           nombre: nombreComercial || 'Ofertante Mordisco',
         }),
       });
@@ -222,7 +337,6 @@ function PublicarContent() {
       }
 
       setPerfilId(user.id);
-      setTelefonoVerificado(false);
       setOtpEnviado(true);
       setOtpInput('');
       setOtpDebugCode(data.debugCode || '');
@@ -266,7 +380,11 @@ function PublicarContent() {
         throw new Error(data?.error || 'No se pudo verificar el código.');
       }
 
-      setTelefonoVerificado(true);
+      const telefonoValidado = telefonoLocal(String(data.telefono || telefonoActual));
+      setTelefono(telefonoValidado);
+      setTelefonoOriginal(telefonoValidado);
+      setTelefonoVerificadoPerfil(true);
+      setOtpEnviado(false);
       setOtpDebugCode('');
       setOtpInput('');
     } catch (err: any) {
@@ -292,6 +410,11 @@ function PublicarContent() {
 
     if (!activePlan) {
       setErrorMsg('Selecciona un plan antes de publicar.');
+      return;
+    }
+
+    if (limiteGratisAlcanzado && Number(activePlan.precio) === 0) {
+      setErrorMsg('Ya usaste tu anuncio gratuito. Elige un plan de pago para publicar otro.');
       return;
     }
 
@@ -350,6 +473,7 @@ function PublicarContent() {
           permitir_comentarios: permitirComentarios,
           fotos: uploadedUrls.length > 0 ? uploadedUrls : ['/placeholder.jpg'],
           plan_id: selectedPlanId,
+          publico_objetivo: publicoObjetivo,
           es_vip: false,
           activo: !isPaid,
         })
@@ -357,6 +481,11 @@ function PublicarContent() {
         .single();
 
       if (adErr || !nuevoAnuncio) {
+        if (/limite_plan/i.test(adErr?.message || '')) {
+          throw new Error(
+            'Ya usaste tu anuncio gratuito. Elige un plan de pago para publicar otro.'
+          );
+        }
         throw new Error(adErr?.message || 'Error al guardar anuncio');
       }
 
@@ -387,6 +516,14 @@ function PublicarContent() {
     }
   };
 
+  if (cargandoPerfil) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-20 text-center text-sm text-zinc-400">
+        Verificando tu sesión...
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto px-4 lg:px-8 py-10">
       <div className="text-center mb-8">
@@ -399,6 +536,21 @@ function PublicarContent() {
       {errorMsg && (
         <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-semibold mb-6">
           {errorMsg}
+        </div>
+      )}
+
+      {limiteGratisAlcanzado && (
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+          <div className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-300">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-white">Ya usaste tu anuncio gratuito</p>
+            <p className="mt-1 text-xs text-amber-200/80">
+              Para publicar otro, elige un plan de pago. Al continuar verás el QR de Yape o Plin
+              con el monto exacto.
+            </p>
+          </div>
         </div>
       )}
 
@@ -430,16 +582,28 @@ function PublicarContent() {
                 placeholder="Ej. 987654321"
                 value={telefono}
                 onChange={(e) => {
+                  // Si ya está verificado, solo permite cambiar si hace clic en "Modificar"
+                  if (telefonoVerificadoPerfil && !editandoTelefono) {
+                    setError('El número está verificado. Haz clic en "Modificar número" para cambiarlo.');
+                    return;
+                  }
                   setTelefono(e.target.value);
-                  setPerfilId('');
                   setOtpEnviado(false);
                   setOtpInput('');
                   setOtpDebugCode('');
-                  setTelefonoVerificado(false);
                 }}
-                required
+                readOnly={telefonoVerificadoPerfil && !editandoTelefono}
+                disabled={telefonoVerificadoPerfil && !editandoTelefono}
                 className="w-full bg-dark-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
+                aria-describedby="telefono-help"
               />
+              <small className="text-[10px] text-zinc-400" id="telefono-help">
+                {telefonoVerificadoPerfil && !editandoTelefono
+                  ? 'Número verificado. Modificar número'
+                  : telefonoOriginal
+                    ? 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'
+                    : 'Ingresa tu número de celular peruano (9 dígitos).'}
+              </small>
             </div>
           </div>
 
@@ -453,7 +617,9 @@ function PublicarContent() {
                 <p className="text-[11px] text-zinc-400 mt-1">
                   {telefonoVerificado
                     ? 'Número verificado. Ya puedes publicar tu anuncio.'
-                    : 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'}
+                    : telefonoOriginal
+                      ? 'Cambiaste tu número. Verifícalo con el código que enviaremos por WhatsApp.'
+                      : 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'}
                 </p>
               </div>
 
@@ -562,6 +728,39 @@ function PublicarContent() {
                 </button>
               </div>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              ¿A quién van dirigidos tus servicios? *
+            </label>
+            <div className="grid grid-cols-2 gap-2 max-w-sm rounded-xl bg-dark-900 p-1">
+              <button
+                type="button"
+                onClick={() => setPublicoObjetivo('mujeres')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                  publicoObjetivo === 'mujeres'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Mujeres
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublicoObjetivo('hombres')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                  publicoObjetivo === 'hombres'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Hombres
+              </button>
+            </div>
+            <p className="text-[10px] text-zinc-500 mt-1">
+              Tu anuncio aparecerá en el filtro correspondiente del buscador.
+            </p>
           </div>
 
           {/* UBIGEO Dropdowns if Presencial */}
@@ -695,6 +894,7 @@ function PublicarContent() {
 
           <p className="text-[11px] text-zinc-400">
             Las fotos se comprimen en tu navegador a formato WebP ultraligero sin perder nitidez.
+            Máximo {pesoMaxFotoMb} MB por imagen.
           </p>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -737,30 +937,51 @@ function PublicarContent() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {planes.map((plan) => {
               const isSelected = selectedPlanId === plan.id;
+              const bloqueado = limiteGratisAlcanzado && Number(plan.precio) === 0;
               return (
                 <div
                   key={plan.id}
                   onClick={() => {
+                    if (bloqueado) {
+                      setErrorMsg(
+                        'Ya usaste tu anuncio gratuito. Elige un plan de pago para publicar otro.'
+                      );
+                      return;
+                    }
                     setSelectedPlanId(plan.id);
                     setErrorMsg('');
                     router.replace(`/publicar?plan=${encodeURIComponent(plan.id)}`, {
                       scroll: false,
                     });
                   }}
-                  className={`cursor-pointer rounded-xl p-4 border transition-all ${isSelected
-                    ? 'border-brand-500 bg-brand-500/10 shadow-lg shadow-brand-500/20'
-                    : 'border-white/10 bg-dark-900/60 hover:border-white/20'
-                    }`}
+                  className={`rounded-xl p-4 border transition-all ${
+                    bloqueado
+                      ? 'cursor-not-allowed border-white/5 bg-dark-950/60 opacity-50'
+                      : isSelected
+                        ? 'cursor-pointer border-brand-500 bg-brand-500/10 shadow-lg shadow-brand-500/20'
+                        : 'cursor-pointer border-white/10 bg-dark-900/60 hover:border-white/20'
+                  }`}
                 >
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-bold text-white">{plan.nombre}</span>
-                    {isSelected && <Check className="w-4 h-4 text-brand-500" />}
+                    {bloqueado ? (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Límite alcanzado
+                      </span>
+                    ) : (
+                      isSelected && <Check className="w-4 h-4 text-brand-500" />
+                    )}
                   </div>
                   <div className="text-xl font-extrabold text-white mb-2">{formatPrice(plan.precio)}</div>
                   <div className="text-[11px] text-zinc-400 mb-3">
                     {plan.dias_duracion > 0 ? `Vigencia: ${plan.dias_duracion} días` : 'Gratuito permanente'}
                   </div>
                   <div className="text-[11px] text-zinc-300 font-medium">Hasta {plan.limite_fotos} fotos</div>
+                  <div className="text-[10px] text-zinc-500 mt-1">
+                    {plan.limite_anuncios != null
+                      ? `Incluye ${plan.limite_anuncios} anuncio${Number(plan.limite_anuncios) === 1 ? '' : 's'}`
+                      : 'Anuncios ilimitados con pago'}
+                  </div>
                 </div>
               );
             })}
@@ -770,7 +991,11 @@ function PublicarContent() {
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={submitting || compressing}
+          disabled={
+            submitting ||
+            compressing ||
+            (limiteGratisAlcanzado && Number(activePlan?.precio) === 0)
+          }
           className="w-full py-4 rounded-xl bg-gradient-to-r from-brand-600 via-brand-500 to-rose-600 hover:from-brand-500 hover:to-rose-500 text-white font-extrabold text-base shadow-xl shadow-brand-600/30 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
         >
           {submitting ? (

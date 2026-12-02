@@ -54,6 +54,7 @@ function PagoContent() {
   const [pagoRegistrado, setPagoRegistrado] = useState<any>(null);
   const [waNotifUrl, setWaNotifUrl] = useState<string | null>(null);
   const [autoSent, setAutoSent] = useState(false);
+  const [activandoCupon, setActivandoCupon] = useState(false);
 
   // Realtime Modal
   const [modalAprobado, setModalAprobado] = useState(false);
@@ -231,8 +232,75 @@ function PagoContent() {
     }
   };
 
+  const mensajeErrorCupon = (error?: string) => {
+    const mensajes: Record<string, string> = {
+      cupon_invalido: 'El cupón ya no es válido.',
+      cupon_expirado: 'El cupón expiró. Vuelve a intentarlo con otro código.',
+      cupon_agotado: 'El cupón alcanzó su límite de usos.',
+      requiere_pago: 'El cupón no cubre el 100% del plan. Sube tu comprobante para continuar.',
+      forbidden: 'No tienes permisos para activar este anuncio.',
+      not_found: 'No se encontró el anuncio o el cupón.',
+      plan_not_found: 'El plan seleccionado ya no está disponible.',
+    };
+    return mensajes[error || ''] || 'No se pudo activar el anuncio con el cupón.';
+  };
+
+  const handleActivarCupon = async () => {
+    if (!cuponAplicado || !plan || activandoCupon) return;
+
+    setActivandoCupon(true);
+
+    try {
+      const response = await fetch('/api/ofertante/activar-cupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          anuncioId,
+          planId: plan.id,
+          cuponCodigo: cuponAplicado.codigo,
+          metodo,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || !data?.ok) {
+        alert(mensajeErrorCupon(data?.error));
+        return;
+      }
+
+      setPagoRegistrado({
+        id: data.pago_id,
+        monto_esperado: 0,
+        estado: 'aprobado',
+        metodo,
+        cupon: { codigo: cuponAplicado.codigo },
+      });
+
+      if (data.vigente_hasta) {
+        setFechaVencimiento(
+          new Date(data.vigente_hasta).toLocaleString('es-PE', {
+            dateStyle: 'full',
+            timeStyle: 'medium',
+          })
+        );
+      }
+
+      setModalAprobado(true);
+    } catch (err: any) {
+      alert(err?.message || 'No se pudo activar el anuncio con el cupón.');
+    } finally {
+      setActivandoCupon(false);
+    }
+  };
+
   const handleSubmitVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (precioFinal <= 0 && cuponAplicado) {
+      await handleActivarCupon();
+      return;
+    }
+
     if (!voucherFile) {
       alert('Por favor selecciona la captura de tu comprobante de pago.');
       return;
@@ -310,9 +378,9 @@ function PagoContent() {
             <span className="text-xs font-bold text-emerald-400 uppercase tracking-widest mb-1 block">
               ¡Pago Verificado en Tiempo Real!
             </span>
-            <h2 className="text-2xl font-extrabold text-white mb-2">¡Felicidades por tu Plan VIP!</h2>
+            <h2 className="text-2xl font-extrabold text-white mb-2">¡Tu anuncio está activo!</h2>
             <p className="text-xs text-zinc-300 leading-relaxed mb-4">
-              Tu anuncio ya está activo y visible en los primeros lugares de la plataforma.
+              Ya es visible en la plataforma con la vigencia del plan que elegiste.
             </p>
 
             <div className="p-3.5 rounded-xl bg-dark-900 border border-white/10 mb-6 text-left">
@@ -430,9 +498,12 @@ function PagoContent() {
               <span>{formatPrice(precioOriginal)}</span>
             </div>
 
-            {descuentoPorcentaje > 0 && (
+            {montoDescuento > 0 && (
               <div className="flex items-center justify-between text-xs text-emerald-400 pb-2 border-b border-white/10 font-medium">
-                <span>Descuento Cupón ({descuentoPorcentaje}%):</span>
+                <span>
+                  Descuento Cupón
+                  {descuentoPorcentaje > 0 ? ` (${descuentoPorcentaje}%)` : ''}:
+                </span>
                 <span>-{formatPrice(montoDescuento)}</span>
               </div>
             )}
@@ -469,15 +540,31 @@ function PagoContent() {
             </div>
           </div>
 
-          {/* Upload Voucher or Pending Message */}
+          {/* Upload Voucher, Cupón 100% o Pending Message */}
           {pagoRegistrado ? (
             <div className="glass-panel p-6 rounded-2xl border border-brand-500/40 text-center flex flex-col items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-brand-500/20 text-brand-400 flex items-center justify-center mb-1 animate-pulse">
-                <Clock className="w-6 h-6" />
+              <div
+                className={`w-12 h-12 rounded-full flex items-center justify-center mb-1 ${
+                  pagoRegistrado.estado === 'aprobado'
+                    ? 'bg-emerald-500/20 text-emerald-400'
+                    : 'bg-brand-500/20 text-brand-400 animate-pulse'
+                }`}
+              >
+                {pagoRegistrado.estado === 'aprobado' ? (
+                  <CheckCircle2 className="w-6 h-6" />
+                ) : (
+                  <Clock className="w-6 h-6" />
+                )}
               </div>
-              <h3 className="text-base font-bold text-white">¡Comprobante Recibido con Éxito!</h3>
+              <h3 className="text-base font-bold text-white">
+                {pagoRegistrado.estado === 'aprobado'
+                  ? '¡Tu anuncio ya está activo!'
+                  : '¡Comprobante Recibido con Éxito!'}
+              </h3>
               <p className="text-xs text-zinc-300 leading-relaxed max-w-sm">
-                Tu pago está siendo procesado en segundo plano. En unos minutos se activará tu anuncio con vigencia garantizada hasta las 23:59:59.
+                {pagoRegistrado.estado === 'aprobado'
+                  ? 'El cupón cubrió el 100% del plan. No necesitas subir comprobante ni esperar aprobación manual.'
+                  : 'Tu pago está siendo procesado en segundo plano. En unos minutos se activará tu anuncio con vigencia garantizada hasta las 23:59:59.'}
               </p>
 
               {autoSent && (
@@ -499,9 +586,40 @@ function PagoContent() {
               )}
 
               <div className="p-2.5 rounded-xl bg-dark-900 border border-white/10 text-xs text-zinc-400 w-full flex items-center justify-between">
-                <span>ID de Pago: </span>
-                <span className="font-mono text-white text-[11px]">{pagoRegistrado.id.substring(0, 8)}</span>
+                <span>{pagoRegistrado.estado === 'aprobado' ? 'Pago' : 'ID de Pago'}: </span>
+                <span className="font-mono text-white text-[11px]">
+                  {String(pagoRegistrado.id).substring(0, 8)}
+                </span>
               </div>
+
+              <button
+                type="button"
+                onClick={() => router.push(`/anuncio/${anuncioId}`)}
+                className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold text-xs"
+              >
+                Ver mi anuncio
+              </button>
+            </div>
+          ) : precioFinal <= 0 && cuponAplicado ? (
+            <div className="glass-panel p-6 rounded-2xl border border-emerald-500/40 text-center flex flex-col items-center gap-3">
+              <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-1">
+                <Tag className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-white">Cupón 100% aplicado</h3>
+              <p className="text-xs text-zinc-300 leading-relaxed max-w-sm">
+                El cupón <strong className="text-emerald-300">{cuponAplicado.codigo}</strong> cubre
+                todo el costo de este plan. No necesitas subir captura de Yape o Plin: activa tu
+                anuncio con un solo clic.
+              </p>
+
+              <button
+                type="button"
+                onClick={handleActivarCupon}
+                disabled={activandoCupon}
+                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition-transform active:scale-95 disabled:opacity-50"
+              >
+                {activandoCupon ? 'Activando anuncio...' : 'Activar mi anuncio gratis'}
+              </button>
             </div>
           ) : (
             <form onSubmit={handleSubmitVoucher} className="glass-panel p-5 rounded-2xl border border-white/10 flex flex-col gap-4">

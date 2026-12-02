@@ -190,19 +190,13 @@ export default function AnuncioDetailPage() {
 
   const trackClick = async (tipo: 'whatsapp' | 'telegram') => {
     if (!anuncio) return;
-    if (tipo === 'whatsapp') {
-      supabase
-        .from('anuncios')
-        .update({ total_clics_whatsapp: (anuncio.total_clics_whatsapp || 0) + 1 })
-        .eq('id', id)
-        .then();
-    } else {
-      supabase
-        .from('anuncios')
-        .update({ total_clics_telegram: (anuncio.total_clics_telegram || 0) + 1 })
-        .eq('id', id)
-        .then();
-    }
+
+    // RPC security definer: el visitante anónimo no puede actualizar la tabla
+    // directamente, pero sí registrar el clic de forma controlada.
+    await supabase.rpc('registrar_clic_anuncio', {
+      p_anuncio_id: id,
+      p_tipo: tipo,
+    });
   };
 
   if (loading) {
@@ -222,6 +216,41 @@ export default function AnuncioDetailPage() {
         <Link href="/" className="px-5 py-2.5 rounded-xl bg-brand-600 text-white font-medium text-sm">
           Volver a explorar
         </Link>
+      </div>
+    );
+  }
+
+  const anuncioVencido = anuncio.vigente_hasta
+    ? new Date(anuncio.vigente_hasta).getTime() < Date.now()
+    : false;
+
+  // Los anuncios pendientes de pago o vencidos no se muestran al público.
+  // El dueño sí puede abrirlos, pero ve este aviso en lugar del anuncio.
+  if (anuncio.activo === false || anuncioVencido) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-20 text-center">
+        <h2 className="text-2xl font-bold text-white mb-3">
+          {anuncioVencido ? 'Anuncio vencido' : 'Anuncio pendiente de pago'}
+        </h2>
+        <p className="text-zinc-400 text-sm mb-6">
+          {anuncioVencido
+            ? 'Este anuncio terminó su vigencia. Renuévalo desde tu panel para volver a mostrarlo.'
+            : 'Este anuncio todavía no está visible al público. Completa el pago para activarlo.'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <Link
+            href="/ofertante/anuncios"
+            className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-medium text-sm"
+          >
+            Ir a mis anuncios
+          </Link>
+          <Link
+            href="/"
+            className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium text-sm"
+          >
+            Volver a explorar
+          </Link>
+        </div>
       </div>
     );
   }
@@ -323,14 +352,15 @@ export default function AnuncioDetailPage() {
                   {anuncio.edad} años
                 </span>
               )}
-              {etiquetasAnuncio.map((etiqueta, idx) => (
-                <span
-                  key={`${etiqueta}-${idx}`}
-                  className="px-2.5 py-1 rounded-md bg-brand-500/10 border border-brand-500/20 text-brand-300 text-xs font-semibold"
-                >
-                  {etiqueta}
-                </span>
-              ))}
+              <span
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                  anuncio.publico_objetivo === 'hombres'
+                    ? 'bg-sky-500/10 border-sky-500/20 text-sky-300'
+                    : 'bg-rose-500/10 border-rose-500/20 text-rose-300'
+                }`}
+              >
+                {anuncio.publico_objetivo === 'hombres' ? 'Para hombres' : 'Para mujeres'}
+              </span>
             </div>
 
             <h1 className="text-2xl md:text-3xl font-extrabold text-white leading-tight mb-2">
@@ -355,6 +385,21 @@ export default function AnuncioDetailPage() {
             <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-400 mb-2">Descripción del Servicio</h3>
             <p className="text-zinc-200 text-sm leading-relaxed whitespace-pre-line">{anuncio.descripcion}</p>
           </div>
+
+          {/* Etiquetas / características del servicio (después de la descripción) */}
+          {etiquetasAnuncio.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-zinc-400">Características:</span>
+              {etiquetasAnuncio.map((etiqueta, idx) => (
+                <span
+                  key={`${etiqueta}-${idx}`}
+                  className="px-2.5 py-1 rounded-md bg-brand-500/10 border border-brand-500/20 text-brand-300 text-xs font-semibold"
+                >
+                  {etiqueta}
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Trust Box (Caja de Confianza OTP y Antigüedad) */}
           <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-950/40 via-dark-900 to-dark-900 border border-emerald-500/30 shadow-lg shadow-emerald-950/20 flex flex-col gap-2.5">

@@ -27,6 +27,10 @@ import {
   Power,
   Plus,
   Save,
+  BarChart3,
+  TrendingUp,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatPrice, formatDate, getPlanBeneficios, getPlanBeneficiosExtras } from '@/lib/utils';
@@ -37,11 +41,18 @@ type PlanForm = {
   precio: number;
   dias_duracion: number;
   limite_fotos: number;
+  // null = anuncios ilimitados. Un número = máximo de anuncios incluidos.
+  limite_anuncios: number | null;
   orden: number;
   activo: boolean;
   es_destacado: boolean;
   caracteristicas: string[];
 };
+
+function etiquetaLimite(limite: number | null) {
+  if (limite == null) return 'Ilimitado';
+  return `${limite} anuncio${Number(limite) === 1 ? '' : 's'}`;
+}
 
 function planDesdeFila(plan: any): PlanForm {
   return {
@@ -50,6 +61,8 @@ function planDesdeFila(plan: any): PlanForm {
     precio: Number(plan.precio ?? 0),
     dias_duracion: Number(plan.dias_duracion ?? 0),
     limite_fotos: Number(plan.limite_fotos ?? 1),
+    limite_anuncios:
+      plan.limite_anuncios == null ? null : Number(plan.limite_anuncios),
     orden: Number(plan.orden ?? 0),
     activo: Boolean(plan.activo),
     es_destacado: Boolean(plan.es_destacado),
@@ -62,6 +75,12 @@ function validarPlan(plan: PlanForm): string | null {
   if (plan.precio < 0 || plan.dias_duracion < 0 || plan.limite_fotos < 1) {
     return 'Revisa el precio, la duración y el límite de fotos.';
   }
+  if (
+    plan.limite_anuncios != null &&
+    (!Number.isInteger(plan.limite_anuncios) || plan.limite_anuncios < 1)
+  ) {
+    return 'El límite de anuncios debe ser un número entero mayor o igual a 1, o marcarse como ilimitado.';
+  }
   return null;
 }
 
@@ -71,6 +90,8 @@ function payloadPlan(plan: PlanForm) {
     precio: Number(plan.precio),
     dias_duracion: Number(plan.dias_duracion),
     limite_fotos: Number(plan.limite_fotos),
+    limite_anuncios:
+      plan.limite_anuncios == null ? null : Math.trunc(Number(plan.limite_anuncios)),
     orden: Number(plan.orden),
     activo: Boolean(plan.activo),
     es_destacado: Boolean(plan.es_destacado),
@@ -83,7 +104,9 @@ export default function AdminDashboardPage() {
   const router = useRouter();
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<'pagos' | 'config' | 'planes' | 'etiquetas'>('pagos');
+  const [activeTab, setActiveTab] = useState<
+    'resumen' | 'pagos' | 'config' | 'planes' | 'etiquetas'
+  >('resumen');
 
   // Realtime Notification State
   const [hasNewAlert, setHasNewAlert] = useState(false);
@@ -105,6 +128,15 @@ export default function AdminDashboardPage() {
   const [dragOverEtiquetaId, setDragOverEtiquetaId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Métricas del panel general
+  const [metricas, setMetricas] = useState({
+    anunciosActivos: 0,
+    gratisUsadosMes: 0,
+    usuarios: 0,
+    ingresos: 0,
+    planMasVendido: '—',
+  });
+
   // Modal Voucher View
   const [viewingVoucher, setViewingVoucher] = useState<string | null>(null);
 
@@ -120,25 +152,31 @@ export default function AdminDashboardPage() {
   const loadAdminData = async () => {
     setLoading(true);
 
-    const [pagosRes, configRes, planesRes, etqsRes] = await Promise.all([
-      supabase
-        .from('pagos')
-        .select(`
-          *,
-          anuncio:anuncios(id, titulo, usuario:perfiles(nombre_comercial, telefono)),
-          plan:planes(nombre, dias_duracion, precio)
-        `)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('configuracion_admin')
-        .select(
-          'id, whatsapp_admin, modo_whatsapp, yape_activo, qr_yape_url, plin_activo, qr_plin_url, telefono_pago, titular_pago, peso_max_foto_mb, dias_espera_republicar, logo_url, updated_at'
-        )
-        .eq('id', 1)
-        .single(),
-      supabase.from('planes').select('*').order('orden'),
-      supabase.from('etiquetas').select('*').order('orden'),
-    ]);
+    const [pagosRes, configRes, planesRes, etqsRes, anunciosActivosRes, perfilesRes] =
+      await Promise.all([
+        supabase
+          .from('pagos')
+          .select(`
+            *,
+            anuncio:anuncios(id, titulo, usuario:perfiles(nombre_comercial, telefono)),
+            plan:planes(nombre, dias_duracion, precio)
+          `)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('configuracion_admin')
+          .select(
+            'id, whatsapp_admin, modo_whatsapp, yape_activo, qr_yape_url, plin_activo, qr_plin_url, telefono_pago, titular_pago, peso_max_foto_mb, dias_espera_republicar, logo_url, updated_at'
+          )
+          .eq('id', 1)
+          .single(),
+        supabase.from('planes').select('*').order('orden'),
+        supabase.from('etiquetas').select('*').order('orden'),
+        supabase
+          .from('anuncios')
+          .select('id', { count: 'exact', head: true })
+          .eq('activo', true),
+        supabase.from('perfiles').select('id', { count: 'exact', head: true }),
+      ]);
 
     if (pagosRes.data) setPagos(pagosRes.data);
     if (configRes.data) setConfig(configRes.data);
@@ -148,6 +186,48 @@ export default function AdminDashboardPage() {
       setPlanesBase(planesCargados);
     }
     if (etqsRes.data) setEtiquetas(etqsRes.data);
+
+    // Métricas para el panel general
+    const pagosData = pagosRes.data ?? [];
+    const pagosAprobados = pagosData.filter((pago) => pago.estado === 'aprobado');
+    const ingresos = pagosAprobados.reduce(
+      (total, pago) => total + Number(pago.monto_esperado || 0),
+      0
+    );
+    const ventasPorPlan = new Map<string, { nombre: string; total: number }>();
+    pagosAprobados.forEach((pago) => {
+      const nombre = pago.plan?.nombre || 'Sin plan';
+      const actual = ventasPorPlan.get(nombre) ?? { nombre, total: 0 };
+      actual.total += 1;
+      ventasPorPlan.set(nombre, actual);
+    });
+    const planMasVendido =
+      [...ventasPorPlan.values()].sort((a, b) => b.total - a.total)[0]?.nombre ?? '—';
+
+    let gratisUsadosMes = 0;
+    const idsPlanesGratis = (planesRes.data ?? [])
+      .filter((plan) => Number(plan.precio) === 0)
+      .map((plan) => plan.id);
+
+    if (idsPlanesGratis.length > 0) {
+      const inicioMes = new Date();
+      inicioMes.setDate(1);
+      inicioMes.setHours(0, 0, 0, 0);
+      const { count } = await supabase
+        .from('anuncios')
+        .select('id', { count: 'exact', head: true })
+        .in('plan_id', idsPlanesGratis)
+        .gte('created_at', inicioMes.toISOString());
+      gratisUsadosMes = count ?? 0;
+    }
+
+    setMetricas({
+      anunciosActivos: anunciosActivosRes.count ?? 0,
+      gratisUsadosMes,
+      usuarios: perfilesRes.count ?? 0,
+      ingresos,
+      planMasVendido,
+    });
 
     setLoading(false);
   };
@@ -182,23 +262,47 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get('tab');
-    if (tab === 'pagos' || tab === 'config' || tab === 'planes' || tab === 'etiquetas') {
+    if (
+      tab === 'resumen' ||
+      tab === 'pagos' ||
+      tab === 'config' ||
+      tab === 'planes' ||
+      tab === 'etiquetas'
+    ) {
       setActiveTab(tab);
     }
   }, []);
 
   // Aprobar Pago
   const handleAprobarPago = async (pagoId: string) => {
-    const { data, error } = await supabase.rpc('aprobar_pago_con_vigencia', {
-      p_pago_id: pagoId,
-      p_origen: 'panel_admin',
-    });
+    try {
+      const response = await fetch('/api/admin/pago/aprobar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pagoId }),
+      });
+      const data = await response.json().catch(() => null);
 
-    if (!error && data?.success) {
-      alert(`¡Pago aprobado! Vigencia activa hasta: ${new Date(data.vigente_hasta).toLocaleString('es-PE')}`);
+      if (!response.ok || !data?.ok) {
+        const mensajes: Record<string, string> = {
+          not_found: 'El pago ya no existe.',
+          anuncio_not_found: 'El anuncio asociado ya no existe.',
+          plan_not_found: 'El plan del pago ya no está activo.',
+          cupon_invalido: 'El cupón del pago ya no es válido.',
+          cupon_expirado: 'El cupón del pago expiró.',
+          cupon_agotado: 'El cupón alcanzó su límite de usos.',
+        };
+        alert('Error al aprobar: ' + (mensajes[data?.error] || data?.error || 'Intenta nuevamente.'));
+        return;
+      }
+
+      const vigencia = data.vigente_hasta
+        ? new Date(data.vigente_hasta).toLocaleString('es-PE')
+        : 'sin fecha de vencimiento';
+      alert(`¡Pago aprobado! Vigencia activa hasta: ${vigencia}`);
       loadAdminData();
-    } else {
-      alert('Error al aprobar: ' + (error?.message || data?.message));
+    } catch {
+      alert('No se pudo aprobar el pago. Revisa tu conexión e intenta nuevamente.');
     }
   };
 
@@ -406,6 +510,7 @@ export default function AdminDashboardPage() {
         precio: 0,
         dias_duracion: 0,
         limite_fotos: 1,
+        limite_anuncios: 1,
         orden: nextOrden,
         activo: true,
         es_destacado: false,
@@ -568,6 +673,17 @@ export default function AdminDashboardPage() {
       {/* Navigation Tabs (Sidebar style on desktop, pill bar on mobile) */}
       <div className="flex gap-2 my-6 overflow-x-auto pb-1 text-xs font-bold border-b border-white/5">
         <button
+          onClick={() => setActiveTab('resumen')}
+          className={`px-4 py-2.5 rounded-xl flex items-center gap-2 transition-all ${activeTab === 'resumen'
+            ? 'bg-brand-600 text-white shadow-md'
+            : 'text-zinc-400 hover:text-white hover:bg-white/5'
+            }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>Panel general</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('pagos')}
           className={`px-4 py-2.5 rounded-xl flex items-center gap-2 transition-all ${activeTab === 'pagos'
             ? 'bg-brand-600 text-white shadow-md'
@@ -627,6 +743,137 @@ export default function AdminDashboardPage() {
           <span>Moderación</span>
         </Link>
       </div>
+
+      {/* TAB 0: PANEL GENERAL */}
+      {activeTab === 'resumen' && (
+        <div className="flex flex-col gap-5">
+          <div>
+            <h2 className="text-base font-bold text-white">Resumen del negocio</h2>
+            <p className="text-[11px] text-zinc-500 mt-1">
+              Vista rápida de lo más importante. Los datos se actualizan al presionar
+              &quot;Refrescar&quot;.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('pagos')}
+              className="glass-panel p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 text-left transition-colors hover:border-amber-400/60"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-amber-200/80">
+                  Pagos pendientes
+                </span>
+                <DollarSign className="w-4 h-4 text-amber-300" />
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-white">
+                {pagos.filter((p) => p.estado === 'pendiente').length}
+              </div>
+              <div className="text-[10px] text-amber-200/60 mt-1">Revisar comprobantes</div>
+            </button>
+
+            <div className="glass-panel p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-emerald-200/80">
+                  Anuncios activos
+                </span>
+                <Eye className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-white">
+                {metricas.anunciosActivos}
+              </div>
+              <div className="text-[10px] text-emerald-200/60 mt-1">Visibles al público</div>
+            </div>
+
+            <div className="glass-panel p-4 rounded-2xl border border-sky-500/30 bg-sky-500/5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-sky-200/80">
+                  Gratis usados este mes
+                </span>
+                <Sparkles className="w-4 h-4 text-sky-300" />
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-white">
+                {metricas.gratisUsadosMes}
+              </div>
+              <div className="text-[10px] text-sky-200/60 mt-1">Anuncios con plan gratuito</div>
+            </div>
+
+            <div className="glass-panel p-4 rounded-2xl border border-brand-500/30 bg-brand-500/5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-brand-200/80">
+                  Usuarios registrados
+                </span>
+                <Users className="w-4 h-4 text-brand-300" />
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-white">{metricas.usuarios}</div>
+              <div className="text-[10px] text-brand-200/60 mt-1">Perfiles en la plataforma</div>
+            </div>
+
+            <div className="glass-panel p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-emerald-200/80">
+                  Ingresos aprobados
+                </span>
+                <Wallet className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-white">
+                {formatPrice(metricas.ingresos)}
+              </div>
+              <div className="text-[10px] text-emerald-200/60 mt-1">Total de pagos aprobados</div>
+            </div>
+
+            <div className="glass-panel p-4 rounded-2xl border border-violet-500/30 bg-violet-500/5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-violet-200/80">
+                  Plan más vendido
+                </span>
+                <TrendingUp className="w-4 h-4 text-violet-300" />
+              </div>
+              <div className="mt-2 text-lg font-extrabold text-white truncate">
+                {metricas.planMasVendido}
+              </div>
+              <div className="text-[10px] text-violet-200/60 mt-1">Según pagos aprobados</div>
+            </div>
+          </div>
+
+          <div className="glass-panel p-5 rounded-2xl border border-white/10">
+            <h3 className="text-sm font-bold text-white mb-3">Accesos rápidos</h3>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('planes')}
+                className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200 border border-white/10 transition-colors"
+              >
+                <Layers className="w-4 h-4 text-brand-300" />
+                Planes & Tarifas
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('config')}
+                className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200 border border-white/10 transition-colors"
+              >
+                <QrCode className="w-4 h-4 text-teal-300" />
+                Control de pagos
+              </button>
+              <Link
+                href="/admin/cupones"
+                className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200 border border-white/10 transition-colors"
+              >
+                <DollarSign className="w-4 h-4 text-amber-300" />
+                Cupones
+              </Link>
+              <Link
+                href="/admin/moderacion"
+                className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200 border border-white/10 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 text-rose-300" />
+                Moderación
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: GESTIÓN DE PAGOS Y ENLACE MÁGICO */}
       {activeTab === 'pagos' && (
@@ -851,10 +1098,15 @@ export default function AdminDashboardPage() {
                 />
                 <button
                   onClick={async () => {
-                    await supabase
+                    const dias = Math.max(0, Math.floor(Number(config.dias_espera_republicar) || 0));
+                    const { error } = await supabase
                       .from('configuracion_admin')
-                      .update({ dias_espera_republicar: config.dias_espera_republicar })
+                      .update({ dias_espera_republicar: dias })
                       .eq('id', 1);
+                    if (error) {
+                      alert('No se pudo guardar: ' + error.message);
+                      return;
+                    }
                     alert('Días de espera para republicar actualizados.');
                     loadAdminData();
                   }}
@@ -863,6 +1115,92 @@ export default function AdminDashboardPage() {
                   Guardar
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Datos de pago y límites */}
+          <div className="glass-panel p-6 rounded-2xl border border-white/10 flex flex-col gap-4">
+            <div className="flex items-center gap-2 pb-3 border-b border-white/10">
+              <span className="w-3 h-3 rounded-full bg-sky-500" />
+              <h3 className="text-sm font-bold text-white uppercase">
+                Datos de pago y límites de publicación
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="text-xs text-zinc-300 font-semibold block mb-1">
+                  Titular de la cuenta Yape / Plin
+                </label>
+                <input
+                  type="text"
+                  value={config.titular_pago || ''}
+                  onChange={(e) => setConfig({ ...config, titular_pago: e.target.value })}
+                  placeholder="Ej. Administrador Mordisco"
+                  className="w-full bg-dark-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs text-zinc-300 font-semibold block mb-1">
+                  Celular de la cuenta Yape / Plin
+                </label>
+                <input
+                  type="text"
+                  value={config.telefono_pago || ''}
+                  onChange={(e) => setConfig({ ...config, telefono_pago: e.target.value })}
+                  placeholder="Ej. 935910409"
+                  className="w-full bg-dark-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs text-zinc-300 font-semibold block mb-1">
+                  Peso máximo por foto (MB)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={config.peso_max_foto_mb ?? 5}
+                  onChange={(e) =>
+                    setConfig({ ...config, peso_max_foto_mb: Number(e.target.value) })
+                  }
+                  className="w-full bg-dark-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] text-zinc-400">
+                Estos datos se muestran al ofertante en la pantalla de pago. El límite de peso se
+                aplica antes de subir cada foto.
+              </p>
+              <button
+                onClick={async () => {
+                  const peso = Math.max(1, Math.floor(Number(config.peso_max_foto_mb) || 5));
+                  const { error } = await supabase
+                    .from('configuracion_admin')
+                    .update({
+                      titular_pago: String(config.titular_pago || '').trim(),
+                      telefono_pago: String(config.telefono_pago || '').replace(/\D/g, ''),
+                      peso_max_foto_mb: peso,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', 1);
+
+                  if (error) {
+                    alert('No se pudo guardar: ' + error.message);
+                    return;
+                  }
+
+                  alert('Datos de pago y límites actualizados.');
+                  loadAdminData();
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold whitespace-nowrap"
+              >
+                Guardar datos
+              </button>
             </div>
           </div>
 
@@ -997,6 +1335,70 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
+          <div className="glass-panel rounded-2xl border border-white/10 overflow-hidden">
+            <div className="px-4 py-3 border-b border-white/10">
+              <h3 className="text-sm font-bold text-white">Resumen de planes</h3>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Se actualiza mientras editas. Guarda los cambios para aplicarlos.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-white/5 text-[10px] uppercase tracking-wider text-zinc-400">
+                  <tr>
+                    <th className="px-4 py-2.5 font-bold">Plan</th>
+                    <th className="px-4 py-2.5 font-bold">Precio</th>
+                    <th className="px-4 py-2.5 font-bold">Vigencia</th>
+                    <th className="px-4 py-2.5 font-bold">Fotos</th>
+                    <th className="px-4 py-2.5 font-bold">Anuncios</th>
+                    <th className="px-4 py-2.5 font-bold">Estado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {planesDraft.map((plan, index) => (
+                    <tr key={plan.id ?? `resumen-${index}`} className="text-zinc-300">
+                      <td className="px-4 py-2.5 font-semibold text-white">
+                        {plan.nombre || 'Nuevo plan'}
+                      </td>
+                      <td className="px-4 py-2.5">{formatPrice(plan.precio)}</td>
+                      <td className="px-4 py-2.5">
+                        {plan.dias_duracion > 0 ? `${plan.dias_duracion} días` : 'Permanente'}
+                      </td>
+                      <td className="px-4 py-2.5">{plan.limite_fotos}</td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={
+                            plan.limite_anuncios == null
+                              ? 'text-emerald-300 font-semibold'
+                              : 'text-amber-300 font-semibold'
+                          }
+                        >
+                          {etiquetaLimite(plan.limite_anuncios)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`text-[10px] font-bold ${
+                            plan.activo ? 'text-emerald-400' : 'text-zinc-500'
+                          }`}
+                        >
+                          {plan.activo ? 'ACTIVO' : 'INACTIVO'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {planesDraft.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-6 text-center text-zinc-500">
+                        No hay planes creados todavía.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {planesDraft.map((plan, index) => {
               return (
@@ -1065,6 +1467,76 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
+                  <div className="rounded-xl bg-dark-900/60 border border-white/10 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <label className="text-[11px] font-semibold text-zinc-300 block">
+                          Anuncios incluidos por usuario
+                        </label>
+                        <p className="text-[10px] text-zinc-500 mt-0.5">
+                          Límite de anuncios activos que permite este plan.
+                        </p>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer select-none flex-shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={plan.limite_anuncios == null}
+                          onChange={(e) =>
+                            updatePlanField(
+                              index,
+                              'limite_anuncios',
+                              e.target.checked ? null : 1
+                            )
+                          }
+                          className="sr-only peer"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                            plan.limite_anuncios == null ? 'bg-emerald-600' : 'bg-white/15'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                              plan.limite_anuncios == null ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                        <span className="text-[11px] font-semibold text-zinc-300">Ilimitado</span>
+                      </label>
+                    </div>
+
+                    {plan.limite_anuncios != null && (
+                      <div className="mt-3 flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={plan.limite_anuncios}
+                          onChange={(e) =>
+                            updatePlanField(
+                              index,
+                              'limite_anuncios',
+                              e.target.value === '' ? 1 : Number(e.target.value)
+                            )
+                          }
+                          className="w-24 bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white"
+                        />
+                        <span className="text-[11px] text-zinc-400">
+                          {etiquetaLimite(plan.limite_anuncios)}
+                        </span>
+                      </div>
+                    )}
+
+                    {plan.limite_anuncios != null && plan.precio > 0 && (
+                      <p className="mt-2 text-[10px] text-amber-300/90 leading-tight">
+                        Los planes de pago suelen ser ilimitados: cada anuncio se compra por
+                        separado. Si pones un límite, el usuario solo podrá tener esa cantidad de
+                        anuncios con este plan.
+                      </p>
+                    )}
+                  </div>
+
                   <div>
                     <label className="text-[11px] text-zinc-400 block mb-1">
                       Beneficios (uno por línea). &quot;Hasta X fotos&quot; se genera automáticamente.
@@ -1119,6 +1591,10 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="text-[11px] text-zinc-300">
                       Límite de fotos: <strong className="text-white">{plan.limite_fotos} fotos</strong>
+                    </div>
+                    <div className="text-[11px] text-zinc-300">
+                      Anuncios incluidos:{' '}
+                      <strong className="text-white">{etiquetaLimite(plan.limite_anuncios)}</strong>
                     </div>
                     <ul className="mt-2 space-y-1">
                       {getPlanBeneficios(plan).map((beneficio, i) => (

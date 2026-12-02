@@ -86,8 +86,10 @@ export default function AdCard({
               </>
             ) : (
               <>
-                <MapPin className="w-3.5 h-3.5 text-brand-500" />
-                <span className="truncate max-w-[130px]">{distrito_nombre || 'Presencial'}</span>
+                <MapPin className="w-3.5 h-3.5 text-brand-500 flex-shrink-0" />
+                <span className="truncate max-w-[180px]" title={distrito_nombre || 'Presencial'}>
+                  {distrito_nombre || 'Presencial'}
+                </span>
               </>
             )}
           </div>
