@@ -20,8 +20,8 @@ type Comentario = {
   contenido: string;
   activo: boolean | null;
   created_at: string | null;
+  nombre_autor: string | null;
   anuncio?: { titulo: string | null } | null;
-  usuario?: { nombre_comercial: string | null } | null;
 };
 
 export default function OfertanteComentariosPage() {
@@ -196,7 +196,7 @@ export default function OfertanteComentariosPage() {
                     <div className="flex items-center gap-2 flex-wrap mb-1">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
                         <UserRound className="w-3.5 h-3.5 text-zinc-400" />
-                        {comentario.usuario?.nombre_comercial || 'Usuario'}
+                        {comentario.nombre_autor || 'Anónimo'}
                       </span>
                       {!comentario.activo && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">

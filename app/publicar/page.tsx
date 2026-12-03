@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Plus, Upload, Sparkles, Check, ArrowRight, ShieldCheck, MapPin, Globe, Image as ImageIcon } from 'lucide-react';
+import { Plus, Upload, Sparkles, Check, ArrowRight, ShieldCheck, MapPin, Globe, Copy, Image as ImageIcon } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { requireOfertanteSession } from '@/lib/supabase/ofertante';
 import { normalizarTelefonoPeru } from '@/lib/whatsapp';
-import { compressImageToWebP, formatPrice } from '@/lib/utils';
+import { convertImageToWebP, formatPrice } from '@/lib/utils';
 
 function telefonoLocal(valor: string) {
   const digitos = String(valor || '').replace(/\D/g, '');
@@ -40,7 +41,7 @@ function PublicarContent() {
   const [descripcion, setDescripcion] = useState('');
   const [edad, setEdad] = useState<number | ''>(22);
   const [modalidad, setModalidad] = useState<'presencial' | 'virtual'>('presencial');
-  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('hombres');
   const [permitirComentarios, setPermitirComentarios] = useState(true);
 
   // UBIGEO
@@ -57,6 +58,7 @@ function PublicarContent() {
   const [planes, setPlanes] = useState<any[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [limiteGratisAlcanzado, setLimiteGratisAlcanzado] = useState(false);
+  const [ultimoAnuncio, setUltimoAnuncio] = useState<any>(null);
 
   // Sesión y verificación
   const [cargandoPerfil, setCargandoPerfil] = useState(true);
@@ -74,6 +76,7 @@ function PublicarContent() {
   const telefonoActual = telefonoLocal(telefono);
   const telefonoVerificado =
     telefonoVerificadoPerfil &&
+    !editandoTelefono &&
     telefonoActual.length === 9 &&
     telefonoActual === telefonoOriginal;
 
@@ -99,7 +102,7 @@ function PublicarContent() {
 
       setPerfilId(user.id);
 
-      const [depsRes, tagsRes, planesRes, perfilRes, configRes] = await Promise.all([
+      const [depsRes, tagsRes, planesRes, perfilRes, configRes, ultimoAdRes] = await Promise.all([
         supabase.from('departamentos').select('id, name').order('name'),
         supabase.from('etiquetas').select('id, nombre').eq('activo', true).order('orden'),
         supabase.from('planes').select('*').eq('activo', true).order('orden'),
@@ -113,10 +116,20 @@ function PublicarContent() {
           .select('peso_max_foto_mb')
           .eq('id', 1)
           .maybeSingle(),
+        supabase
+          .from('anuncios')
+          .select(
+            'id, titulo, descripcion, edad, modalidad, publico_objetivo, distrito_id, distrito:distritos(id, name, province_id, department_id), anuncio_etiquetas(etiqueta_id)'
+          )
+          .eq('usuario_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
       ]);
 
       if (depsRes.data) setDepartamentos(depsRes.data);
       if (tagsRes.data) setAllTags(tagsRes.data);
+      if (ultimoAdRes.data) setUltimoAnuncio(ultimoAdRes.data);
       if (configRes.data?.peso_max_foto_mb) {
         setPesoMaxFotoMb(Number(configRes.data.peso_max_foto_mb) || 5);
       }
@@ -171,7 +184,7 @@ function PublicarContent() {
       // Precargar los datos del ofertante para no volver a pedirlos.
       const perfil = perfilRes.data;
       if (perfil?.nombre_comercial) setNombreComercial(perfil.nombre_comercial);
-      setPublicoObjetivo(perfil?.publico_objetivo === 'hombres' ? 'hombres' : 'mujeres');
+      setPublicoObjetivo(perfil?.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres');
 
       const telefonoGuardado = telefonoLocal(perfil?.telefono || user.phone || '');
       setTelefono(telefonoGuardado);
@@ -222,8 +235,11 @@ function PublicarContent() {
       .eq('department_id', selectedDep)
       .order('name')
       .then(({ data }) => {
-        if (data) setProvincias(data);
-        setSelectedProv('');
+        const provinciasData = data || [];
+        setProvincias(provinciasData);
+        setSelectedProv((prev) =>
+          prev && provinciasData.some((prov: any) => String(prov.id) === String(prev)) ? prev : ''
+        );
       });
   }, [selectedDep]);
 
@@ -240,8 +256,11 @@ function PublicarContent() {
       .eq('province_id', selectedProv)
       .order('name')
       .then(({ data }) => {
-        if (data) setDistritos(data);
-        setSelectedDist('');
+        const distritosData = data || [];
+        setDistritos(distritosData);
+        setSelectedDist((prev) =>
+          prev && distritosData.some((dist: any) => String(dist.id) === String(prev)) ? prev : ''
+        );
       });
   }, [selectedProv]);
 
@@ -279,7 +298,7 @@ function PublicarContent() {
       const rechazadas: string[] = [];
 
       for (const file of files) {
-        const webpFile = await compressImageToWebP(file);
+        const webpFile = await convertImageToWebP(file);
 
         if (webpFile.size > maxBytes) {
           rechazadas.push(file.name);
@@ -384,6 +403,7 @@ function PublicarContent() {
       setTelefono(telefonoValidado);
       setTelefonoOriginal(telefonoValidado);
       setTelefonoVerificadoPerfil(true);
+      setEditandoTelefono(false);
       setOtpEnviado(false);
       setOtpDebugCode('');
       setOtpInput('');
@@ -391,6 +411,53 @@ function PublicarContent() {
       setErrorMsg(err.message || 'No se pudo verificar el código.');
     } finally {
       setOtpVerificando(false);
+    }
+  };
+
+  const handleModificarTelefono = () => {
+    setEditandoTelefono(true);
+    setOtpEnviado(false);
+    setOtpInput('');
+    setOtpDebugCode('');
+    setErrorMsg('');
+  };
+
+  const handleCancelarCambioTelefono = () => {
+    setTelefono(telefonoOriginal);
+    setEditandoTelefono(false);
+    setOtpEnviado(false);
+    setOtpInput('');
+    setOtpDebugCode('');
+    setErrorMsg('');
+  };
+
+  const handleReutilizarUltimoAnuncio = () => {
+    if (!ultimoAnuncio) return;
+
+    setErrorMsg('');
+
+    const modalidadGuardada: 'presencial' | 'virtual' =
+      ultimoAnuncio.modalidad === 'virtual' ? 'virtual' : 'presencial';
+
+    setTitulo(ultimoAnuncio.titulo || '');
+    setDescripcion(ultimoAnuncio.descripcion || '');
+    setEdad(ultimoAnuncio.edad ?? 22);
+    setModalidad(modalidadGuardada);
+    setPublicoObjetivo(
+      ultimoAnuncio.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres'
+    );
+    setSelectedTags(
+      (ultimoAnuncio.anuncio_etiquetas || []).map((rel: any) => rel.etiqueta_id)
+    );
+
+    if (modalidadGuardada === 'presencial' && ultimoAnuncio.distrito) {
+      setSelectedDep(String(ultimoAnuncio.distrito.department_id || ''));
+      setSelectedProv(String(ultimoAnuncio.distrito.province_id || ''));
+      setSelectedDist(String(ultimoAnuncio.distrito.id || ultimoAnuncio.distrito_id || ''));
+    } else {
+      setSelectedDep('');
+      setSelectedProv('');
+      setSelectedDist('');
     }
   };
 
@@ -544,12 +611,39 @@ function PublicarContent() {
           <div className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-300">
             <Sparkles className="h-4 w-4" />
           </div>
-          <div>
+          <div className="flex-1">
             <p className="text-sm font-bold text-white">Ya usaste tu anuncio gratuito</p>
             <p className="mt-1 text-xs text-amber-200/80">
-              Para publicar otro, elige un plan de pago. Al continuar verás el QR de Yape o Plin
-              con el monto exacto.
+              Puedes editar o republicar tu anuncio actual, o elegir un plan de pago para publicar
+              otro. Al continuar verás el QR de Yape o Plin con el monto exacto.
             </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link
+                href={
+                  ultimoAnuncio
+                    ? `/ofertante/anuncios/${ultimoAnuncio.id}/editar`
+                    : '/ofertante/anuncios'
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/30"
+              >
+                Editar mi anuncio
+              </Link>
+              <Link
+                href="/ofertante/anuncios"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/10"
+              >
+                Ver mis anuncios
+              </Link>
+              <button
+                type="button"
+                onClick={() =>
+                  document.getElementById('planes')?.scrollIntoView({ behavior: 'smooth' })
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/10"
+              >
+                Elegir plan de pago
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -599,13 +693,29 @@ function PublicarContent() {
               />
               <small className="text-[10px] text-zinc-400" id="telefono-help">
                 {telefonoVerificadoPerfil && !editandoTelefono
-                  ? 'Número verificado. Modificar número'
-                  : telefonoOriginal
-                    ? 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'
-                    : 'Ingresa tu número de celular peruano (9 dígitos).'}
+                  ? 'Número verificado.'
+                  : telefonoOriginal && telefonoActual !== telefonoOriginal
+                    ? 'Cambiaste tu número. Verifícalo antes de publicar.'
+                    : 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'}
               </small>
             </div>
           </div>
+
+          {ultimoAnuncio && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-brand-500/20 bg-brand-500/5 px-3 py-2.5">
+              <p className="text-[11px] text-zinc-400">
+                Tus datos de contacto ya están cargados desde tu cuenta.
+              </p>
+              <button
+                type="button"
+                onClick={handleReutilizarUltimoAnuncio}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-500/15 px-3 py-1.5 text-[11px] font-bold text-brand-300 transition-colors hover:bg-brand-500/25"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Reutilizar datos de mi último anuncio
+              </button>
+            </div>
+          )}
 
           <div className="rounded-xl border border-white/10 bg-dark-900/60 p-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -617,27 +727,48 @@ function PublicarContent() {
                 <p className="text-[11px] text-zinc-400 mt-1">
                   {telefonoVerificado
                     ? 'Número verificado. Ya puedes publicar tu anuncio.'
-                    : telefonoOriginal
+                    : telefonoOriginal && telefonoActual !== telefonoOriginal
                       ? 'Cambiaste tu número. Verifícalo con el código que enviaremos por WhatsApp.'
                       : 'Recibe un código de 6 dígitos y verifícalo antes de publicar.'}
                 </p>
               </div>
 
-              {telefonoVerificado ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
-                  <Check className="w-4 h-4" />
-                  Verificado
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleEnviarOtp}
-                  disabled={otpEnviando || !telefono.trim()}
-                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-all"
-                >
-                  {otpEnviando ? 'Enviando...' : otpEnviado ? 'Reenviar código' : 'Enviar código'}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {telefonoVerificado ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                      <Check className="w-4 h-4" />
+                      Verificado
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleModificarTelefono}
+                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 text-xs font-semibold transition-all"
+                    >
+                      Modificar número
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleEnviarOtp}
+                    disabled={otpEnviando || !telefono.trim()}
+                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-all"
+                  >
+                    {otpEnviando ? 'Enviando...' : otpEnviado ? 'Reenviar código' : 'Enviar código'}
+                  </button>
+                )}
+
+                {editandoTelefono && telefonoOriginal && (
+                  <button
+                    type="button"
+                    onClick={handleCancelarCambioTelefono}
+                    className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 text-xs font-semibold transition-all"
+                  >
+                    Cancelar cambio
+                  </button>
+                )}
+              </div>
             </div>
 
             {otpEnviado && !telefonoVerificado && (
@@ -737,17 +868,6 @@ function PublicarContent() {
             <div className="grid grid-cols-2 gap-2 max-w-sm rounded-xl bg-dark-900 p-1">
               <button
                 type="button"
-                onClick={() => setPublicoObjetivo('mujeres')}
-                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                  publicoObjetivo === 'mujeres'
-                    ? 'bg-rose-600 text-white'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Mujeres
-              </button>
-              <button
-                type="button"
                 onClick={() => setPublicoObjetivo('hombres')}
                 className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                   publicoObjetivo === 'hombres'
@@ -756,6 +876,17 @@ function PublicarContent() {
                 }`}
               >
                 Hombres
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublicoObjetivo('mujeres')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                  publicoObjetivo === 'mujeres'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Mujeres
               </button>
             </div>
             <p className="text-[10px] text-zinc-500 mt-1">
@@ -931,7 +1062,7 @@ function PublicarContent() {
         </div>
 
         {/* Paso 4: Selección de Plan */}
-        <div className="glass-panel p-6 rounded-2xl flex flex-col gap-4">
+        <div id="planes" className="glass-panel p-6 rounded-2xl flex flex-col gap-4">
           <h2 className="text-sm font-bold text-white uppercase tracking-wider">4. Selecciona tu Plan de Visibilidad</h2>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

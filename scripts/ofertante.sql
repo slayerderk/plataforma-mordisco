@@ -407,7 +407,7 @@ declare
   v_dias integer;
   v_base timestamptz;
   v_fecha_habil timestamptz;
-  v_vigente timestamptz;
+  v_es_gratis boolean;
 begin
   if v_uid is null or (not public.es_ofertante() and not public.es_admin()) then
     return jsonb_build_object('ok', false, 'error', 'forbidden');
@@ -422,29 +422,10 @@ begin
     return jsonb_build_object('ok', false, 'error', 'not_found');
   end if;
 
-  if not exists (
-    select 1
-    from public.pagos
-    where anuncio_id = p_anuncio_id
-      and estado = 'aprobado'
-  ) and not public.es_admin() then
-    return jsonb_build_object('ok', false, 'error', 'sin_pago_aprobado');
-  end if;
-
-  select coalesce(dias_espera_republicar, 0) into v_dias
-  from public.configuracion_admin
-  where id = 1;
-
-  v_base := coalesce(v_anuncio.ultima_republicacion, v_anuncio.created_at, now());
-  v_fecha_habil := v_base + make_interval(days => v_dias);
-
-  if now() < v_fecha_habil then
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'en_espera',
-      'dias_restantes', ceil(extract(epoch from (v_fecha_habil - now())) / 86400.0)::int,
-      'fecha_habil', v_fecha_habil
-    );
+  if not public.es_admin()
+     and v_anuncio.vigente_hasta is not null
+     and v_anuncio.vigente_hasta < now() then
+    return jsonb_build_object('ok', false, 'error', 'vencido');
   end if;
 
   select * into v_plan
@@ -455,21 +436,45 @@ begin
     return jsonb_build_object('ok', false, 'error', 'plan_not_found');
   end if;
 
-  v_vigente := date_trunc('day', greatest(now(), coalesce(v_anuncio.vigente_hasta, now())) + make_interval(days => v_plan.dias_duracion)) + interval '23 hours 59 minutes 59 seconds';
+  v_es_gratis := coalesce(v_plan.precio, 0) <= 0;
 
+  if not v_es_gratis and not public.es_admin() then
+    if not exists (
+      select 1
+      from public.pagos
+      where anuncio_id = p_anuncio_id
+        and estado = 'aprobado'
+    ) then
+      return jsonb_build_object('ok', false, 'error', 'sin_pago_aprobado');
+    end if;
+  end if;
+
+  select coalesce(dias_espera_republicar, 0) into v_dias
+  from public.configuracion_admin
+  where id = 1;
+
+  v_base := coalesce(v_anuncio.ultima_republicacion, v_anuncio.created_at, now());
+  v_fecha_habil := v_base + make_interval(days => coalesce(v_dias, 0));
+
+  if not public.es_admin() and now() < v_fecha_habil then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'en_espera',
+      'dias_restantes', ceil(extract(epoch from (v_fecha_habil - now())) / 86400.0)::int,
+      'fecha_habil', v_fecha_habil
+    );
+  end if;
+
+  -- Republicar no extiende la vigencia: solo reactiva y vuelve a subir el anuncio.
   update public.anuncios
   set activo = true,
-      es_vip = coalesce(v_plan.es_destacado, false),
-      plan_id = v_plan.id,
-      vigente_hasta = v_vigente,
       ultima_republicacion = now(),
       updated_at = now()
   where id = p_anuncio_id;
 
   return jsonb_build_object(
     'ok', true,
-    'vigente_hasta', v_vigente,
-    'dias_espera', v_dias
+    'dias_espera', coalesce(v_dias, 0)
   );
 end;
 $$;

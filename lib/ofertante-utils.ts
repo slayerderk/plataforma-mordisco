@@ -1,3 +1,27 @@
+export function fechaHabilitadaRepublicar(
+  ad: { ultima_republicacion?: string | null; created_at?: string | null },
+  diasEspera: number
+): Date | null {
+  const base = ad?.ultima_republicacion || ad?.created_at;
+  if (!base) return null;
+
+  const fecha = new Date(base);
+  if (Number.isNaN(fecha.getTime())) return null;
+
+  const dias = Math.max(0, Number(diasEspera) || 0);
+  return new Date(fecha.getTime() + dias * 24 * 60 * 60 * 1000);
+}
+
+export function diasParaRepublicar(
+  ad: { ultima_republicacion?: string | null; created_at?: string | null },
+  diasEspera: number
+): number {
+  const fecha = fechaHabilitadaRepublicar(ad, diasEspera);
+  if (!fecha) return 0;
+
+  return Math.max(0, Math.ceil((fecha.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
+}
+
 export function daysUntil(dateString?: string | null): number | null {
   if (!dateString) return null;
 

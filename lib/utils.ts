@@ -21,6 +21,17 @@ export function formatDate(dateString: string | null) {
   }).format(new Date(dateString));
 }
 
+export function formatDistritoProvincia(
+  distrito?: string | null,
+  provincia?: string | null
+) {
+  const nombreDistrito = String(distrito || '').trim();
+  if (!nombreDistrito) return null;
+
+  const nombreProvincia = String(provincia || '').trim();
+  return nombreProvincia ? `${nombreDistrito} (${nombreProvincia})` : nombreDistrito;
+}
+
 export function getPlanBeneficiosExtras(plan: { caracteristicas?: unknown }): string[] {
   return Array.isArray(plan.caracteristicas)
     ? plan.caracteristicas.filter(
@@ -37,60 +48,98 @@ export function getPlanBeneficios(plan: { limite_fotos: number; caracteristicas?
 }
 
 /**
- * Optimiza y comprime una imagen en el navegador a formato WebP
+ * Convierte una imagen a WebP conservando su resolución original (hasta 4096 px
+ * de lado para evitar límites de canvas en móviles). La calidad 0.92 mantiene
+ * el aspecto visual de la foto original y reduce bastante el peso del archivo.
  */
-export async function compressImageToWebP(file: File, maxDimension = 1440, quality = 0.82): Promise<File> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        let width = img.width;
-        let height = img.height;
+export async function convertImageToWebP(
+  file: File,
+  quality = 0.92,
+  maxDimension = 4096
+): Promise<File> {
+  const image = await loadImageSource(file);
 
-        if (width > height) {
-          if (width > maxDimension) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          }
-        } else {
-          if (height > maxDimension) {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
+  try {
+    let width = image.width;
+    let height = image.height;
+    const longestSide = Math.max(width, height);
 
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
+    if (maxDimension > 0 && longestSide > maxDimension) {
+      const scale = maxDimension / longestSide;
+      width = Math.max(1, Math.round(width * scale));
+      height = Math.max(1, Math.round(height * scale));
+    }
 
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          return reject(new Error('No se pudo inicializar el canvas'));
-        }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
 
-        ctx.drawImage(img, 0, 0, width, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo inicializar el canvas.');
+    }
 
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              return reject(new Error('Fallo al comprimir imagen'));
-            }
-            const cleanName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
-            const newFile = new File([blob], `${cleanName}.webp`, {
-              type: 'image/webp',
-              lastModified: Date.now(),
-            });
-            resolve(newFile);
-          },
-          'image/webp',
-          quality
-        );
+    ctx.drawImage(image.source, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/webp', quality);
+    });
+
+    if (!blob) {
+      throw new Error('El navegador no pudo convertir la imagen a WebP.');
+    }
+
+    const cleanName = file.name.replace(/\.[^.]+$/, '') || 'imagen';
+    return new File([blob], `${cleanName}.webp`, {
+      type: 'image/webp',
+      lastModified: Date.now(),
+    });
+  } finally {
+    image.dispose();
+  }
+}
+
+type LoadedImage = {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  dispose: () => void;
+};
+
+async function loadImageSource(file: File): Promise<LoadedImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        dispose: () => bitmap.close(),
       };
-      img.onerror = (err) => reject(err);
+    } catch {
+      // Algunos navegadores no decodifican ciertos formatos con createImageBitmap.
+      // En ese caso se intenta con un <img> tradicional.
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      image.src = objectUrl;
+    });
+
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      dispose: () => URL.revokeObjectURL(objectUrl),
     };
-    reader.onerror = (err) => reject(err);
-  });
+  } catch (error) {
+    URL.revokeObjectURL(objectUrl);
+    throw error;
+  }
 }

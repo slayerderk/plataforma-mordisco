@@ -8,7 +8,7 @@ export async function POST(request: Request) {
     const telefono = telefonoE164(String(body?.telefono || ''));
     const password = String(body?.password || '');
     const nombreComercial = String(body?.nombre_comercial || '').trim();
-    const publicoObjetivo = body?.publico_objetivo === 'hombres' ? 'hombres' : 'mujeres';
+    const publicoObjetivo = body?.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres';
 
     if (!telefono) {
       return NextResponse.json(

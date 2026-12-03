@@ -25,7 +25,7 @@ export default function LoginForm({
   const [usuario, setUsuario] = useState('');
   const [password, setPassword] = useState('');
   const [nombreComercial, setNombreComercial] = useState('');
-  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('hombres');
   const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
 
@@ -455,17 +455,6 @@ export default function LoginForm({
                     <div className="grid grid-cols-2 gap-2 rounded-xl bg-dark-900 p-1">
                       <button
                         type="button"
-                        onClick={() => setPublicoObjetivo('mujeres')}
-                        className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                          publicoObjetivo === 'mujeres'
-                            ? 'bg-rose-600 text-white'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        Mujeres
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => setPublicoObjetivo('hombres')}
                         className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                           publicoObjetivo === 'hombres'
@@ -474,6 +463,17 @@ export default function LoginForm({
                         }`}
                       >
                         Hombres
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPublicoObjetivo('mujeres')}
+                        className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                          publicoObjetivo === 'mujeres'
+                            ? 'bg-rose-600 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Mujeres
                       </button>
                     </div>
                     <p className="mt-1.5 text-[10px] text-zinc-500">

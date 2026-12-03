@@ -5,13 +5,15 @@
 
 -- ----------------------------------------------------------------------------
 -- 1. Público objetivo en perfiles y anuncios
---    Solo se permiten dos valores: 'mujeres' (por defecto) y 'hombres'.
+--    Solo se permiten dos valores: 'hombres' (por defecto) y 'mujeres'.
+--    Si la columna ya existe, este script no cambia su valor por defecto:
+--    ejecuta también scripts/publico_objetivo_hombres.sql.
 -- ----------------------------------------------------------------------------
 alter table public.perfiles
-  add column if not exists publico_objetivo text not null default 'mujeres';
+  add column if not exists publico_objetivo text not null default 'hombres';
 
 update public.perfiles
-set publico_objetivo = 'mujeres'
+set publico_objetivo = 'hombres'
 where publico_objetivo is null
    or publico_objetivo not in ('hombres', 'mujeres');
 
@@ -23,10 +25,10 @@ alter table public.perfiles
   check (publico_objetivo in ('hombres', 'mujeres'));
 
 alter table public.anuncios
-  add column if not exists publico_objetivo text not null default 'mujeres';
+  add column if not exists publico_objetivo text not null default 'hombres';
 
 update public.anuncios
-set publico_objetivo = 'mujeres'
+set publico_objetivo = 'hombres'
 where publico_objetivo is null
    or publico_objetivo not in ('hombres', 'mujeres');
 

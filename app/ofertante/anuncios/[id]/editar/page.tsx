@@ -13,7 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { compressImageToWebP } from '@/lib/utils';
+import { convertImageToWebP } from '@/lib/utils';
 
 export default function EditarAnuncioPage() {
   const params = useParams();
@@ -31,7 +31,7 @@ export default function EditarAnuncioPage() {
   const [descripcion, setDescripcion] = useState('');
   const [edad, setEdad] = useState<number | ''>('');
   const [modalidad, setModalidad] = useState<'presencial' | 'virtual'>('presencial');
-  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('hombres');
   const [permitirComentarios, setPermitirComentarios] = useState(true);
 
   const [departamentos, setDepartamentos] = useState<any[]>([]);
@@ -128,7 +128,7 @@ export default function EditarAnuncioPage() {
       setDescripcion(ad.descripcion || '');
       setEdad(ad.edad ?? '');
       setModalidad(ad.modalidad === 'virtual' ? 'virtual' : 'presencial');
-      setPublicoObjetivo(ad.publico_objetivo === 'hombres' ? 'hombres' : 'mujeres');
+      setPublicoObjetivo(ad.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres');
       setPermitirComentarios(ad.permitir_comentarios !== false);
       setDepartamentos(depsRes.data || []);
       setAllTags(tagsRes.data || []);
@@ -205,7 +205,7 @@ export default function EditarAnuncioPage() {
       const rechazadas: string[] = [];
 
       for (const file of files) {
-        const webp = await compressImageToWebP(file);
+        const webp = await convertImageToWebP(file);
 
         if (webp.size > maxBytes) {
           rechazadas.push(file.name);
@@ -443,17 +443,6 @@ export default function EditarAnuncioPage() {
             <div className="grid grid-cols-2 gap-2 max-w-sm rounded-xl bg-dark-900 p-1">
               <button
                 type="button"
-                onClick={() => setPublicoObjetivo('mujeres')}
-                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                  publicoObjetivo === 'mujeres'
-                    ? 'bg-rose-600 text-white'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Mujeres
-              </button>
-              <button
-                type="button"
                 onClick={() => setPublicoObjetivo('hombres')}
                 className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                   publicoObjetivo === 'hombres'
@@ -462,6 +451,17 @@ export default function EditarAnuncioPage() {
                 }`}
               >
                 Hombres
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublicoObjetivo('mujeres')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                  publicoObjetivo === 'mujeres'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Mujeres
               </button>
             </div>
           </div>

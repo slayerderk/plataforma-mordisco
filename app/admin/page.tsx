@@ -1085,12 +1085,15 @@ export default function AdminDashboardPage() {
                 Espera para republicar anuncios
               </h4>
               <p className="text-[11px] text-zinc-400 mt-2 leading-relaxed">
-                Días que un ofertante debe esperar antes de republicar un anuncio aprobado.
+                Días que deben pasar desde la última publicación o republicación para habilitar el
+                botón “Republicar”. Aplica a anuncios gratuitos y de pago. Usa 0 para habilitarlo
+                siempre.
               </p>
               <div className="flex gap-2 mt-3">
                 <input
                   type="number"
                   min="0"
+                  max="365"
                   step="1"
                   value={config.dias_espera_republicar ?? 0}
                   onChange={(e) => setConfig({ ...config, dias_espera_republicar: Number(e.target.value) })}
@@ -1098,7 +1101,10 @@ export default function AdminDashboardPage() {
                 />
                 <button
                   onClick={async () => {
-                    const dias = Math.max(0, Math.floor(Number(config.dias_espera_republicar) || 0));
+                    const dias = Math.min(
+                      365,
+                      Math.max(0, Math.floor(Number(config.dias_espera_republicar) || 0))
+                    );
                     const { error } = await supabase
                       .from('configuracion_admin')
                       .update({ dias_espera_republicar: dias })
@@ -1604,7 +1610,7 @@ export default function AdminDashboardPage() {
                         </li>
                       ))}
                     </ul>
-                    <div className="mt-3 py-2 rounded-lg bg-white/10 text-center text-[11px] font-bold text-white">
+                    <div className="mt-3 py-2 rounded-lg bg-brand-600 text-center text-[11px] font-bold text-white">
                       Publicar con este plan
                     </div>
                   </div>

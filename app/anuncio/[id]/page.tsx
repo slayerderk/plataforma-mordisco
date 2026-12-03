@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { ensureAnonymousSession } from '@/lib/supabase/anonymous';
+import { formatDistritoProvincia } from '@/lib/utils';
 import { normalizarTelefonoPeru } from '@/lib/whatsapp';
 import PhotoLightbox from '@/components/PhotoLightbox';
 
@@ -38,6 +39,7 @@ export default function AnuncioDetailPage() {
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
+  const [nombreAutor, setNombreAutor] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -49,7 +51,7 @@ export default function AnuncioDetailPage() {
         .from('anuncios')
         .select(`
           *,
-          distrito:distritos(name, provincia:provincias(name, departamento:departamentos(name))),
+          distrito:distritos(name, provincia:provincias(name)),
           usuario:perfiles(nombre_comercial, telefono, telefono_verificado, created_at),
           anuncio_etiquetas(etiquetas(nombre))
         `)
@@ -68,7 +70,16 @@ export default function AnuncioDetailPage() {
         // Cargar interacciones del usuario autenticado (sesión anónima incluida)
         const user = await ensureAnonymousSession(supabase).catch(() => null);
         if (user) {
-          const [likeRes, favoriteRes, commentsRes] = await Promise.all([
+          // Si es un ofertante registrado, precargamos su nombre comercial.
+          const perfilPromise = user.is_anonymous
+            ? Promise.resolve({ data: null as { nombre_comercial: string | null } | null })
+            : supabase
+                .from('perfiles')
+                .select('nombre_comercial')
+                .eq('id', user.id)
+                .maybeSingle();
+
+          const [likeRes, favoriteRes, commentsRes, perfilRes] = await Promise.all([
             supabase
               .from('anuncio_likes')
               .select('id')
@@ -83,19 +94,23 @@ export default function AnuncioDetailPage() {
               .maybeSingle(),
             supabase
               .from('comentarios')
-              .select('id, contenido, created_at, usuario:perfiles(nombre_comercial)')
+              .select('*')
               .eq('anuncio_id', id)
               .eq('activo', true)
               .order('created_at', { ascending: true }),
+            perfilPromise,
           ]);
 
           setHasLiked(Boolean(likeRes.data));
           setIsFavorite(Boolean(favoriteRes.data));
           if (commentsRes.data) setComments(commentsRes.data);
+          if (perfilRes.data?.nombre_comercial) {
+            setNombreAutor(perfilRes.data.nombre_comercial);
+          }
         } else {
           const { data: publicComments } = await supabase
             .from('comentarios')
-            .select('id, contenido, created_at, usuario:perfiles(nombre_comercial)')
+            .select('*')
             .eq('anuncio_id', id)
             .eq('activo', true)
             .order('created_at', { ascending: true });
@@ -165,15 +180,34 @@ export default function AnuncioDetailPage() {
     setCommentSubmitting(true);
     try {
       const user = await ensureAnonymousSession(supabase);
-      const { data, error } = await supabase
+      const nombre = nombreAutor.trim();
+      const payload = {
+        anuncio_id: id,
+        usuario_id: user.id,
+        contenido: newComment.trim(),
+        ...(nombre ? { nombre_autor: nombre } : {}),
+      };
+
+      let { data, error } = await supabase
         .from('comentarios')
-        .insert({
+        .insert(payload)
+        .select('*')
+        .single();
+
+      // Compatibilidad mientras no se ejecuta scripts/comentarios_nombre_autor.sql:
+      // si la columna aún no existe, se publica el comentario sin nombre.
+      if (error && error.code === 'PGRST204' && /nombre_autor/i.test(error.message)) {
+        const payloadSinNombre = {
           anuncio_id: id,
           usuario_id: user.id,
           contenido: newComment.trim(),
-        })
-        .select('id, contenido, created_at, usuario:perfiles(nombre_comercial)')
-        .single();
+        };
+        ({ data, error } = await supabase
+          .from('comentarios')
+          .insert(payloadSinNombre)
+          .select('*')
+          .single());
+      }
 
       if (error || !data) {
         throw new Error(error?.message || 'No se pudo publicar el comentario.');
@@ -344,7 +378,10 @@ export default function AnuncioDetailPage() {
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-brand-500/10 border border-brand-500/20 text-brand-400 text-xs font-semibold">
                   <MapPin className="w-3.5 h-3.5" />
-                  {anuncio.distrito?.name || 'Presencial'} ({anuncio.distrito?.provincia?.departamento?.name || 'Perú'})
+                  {formatDistritoProvincia(
+                    anuncio.distrito?.name,
+                    anuncio.distrito?.provincia?.name
+                  ) || 'Presencial'}
                 </span>
               )}
               {anuncio.edad && (
@@ -486,21 +523,35 @@ export default function AnuncioDetailPage() {
               <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-3">
                 Comentarios & Reseñas ({comments.length})
               </h3>
-              <form onSubmit={handleComment} className="flex gap-2 mb-3">
+              <form onSubmit={handleComment} className="mb-3 space-y-2">
                 <input
                   type="text"
-                  placeholder="Escribe un comentario respetuoso..."
-                  value={newComment}
-                  onChange={(e) => setNewComment(e.target.value)}
-                  className="flex-1 bg-dark-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
+                  placeholder="Nombre para mostrar (opcional)"
+                  value={nombreAutor}
+                  onChange={(e) => setNombreAutor(e.target.value)}
+                  maxLength={40}
+                  className="w-full sm:w-72 bg-dark-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
                 />
-                <button
-                  type="submit"
-                  disabled={commentSubmitting || !newComment.trim()}
-                  className="px-3 py-2 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold"
-                >
-                  {commentSubmitting ? 'Enviando...' : 'Enviar'}
-                </button>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Escribe un comentario respetuoso..."
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                    maxLength={500}
+                    className="flex-1 bg-dark-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={commentSubmitting || !newComment.trim()}
+                    className="px-3 py-2 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold"
+                  >
+                    {commentSubmitting ? 'Enviando...' : 'Enviar'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-zinc-500">
+                  Si dejas el nombre vacío, aparecerás como Anónimo.
+                </p>
               </form>
               {errorMsg && (
                 <p className="mb-3 text-xs text-rose-400">{errorMsg}</p>
@@ -512,7 +563,7 @@ export default function AnuncioDetailPage() {
                   {comments.map((comment) => (
                     <div key={comment.id} className="p-2.5 rounded-lg bg-white/5 text-xs text-zinc-300">
                       <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-zinc-500">
-                        <span>{comment.usuario?.nombre_comercial || 'Usuario'}</span>
+                        <span>{comment.nombre_autor || 'Anónimo'}</span>
                         <span>{new Date(comment.created_at).toLocaleString('es-PE')}</span>
                       </div>
                       <p className="whitespace-pre-line">{comment.contenido}</p>

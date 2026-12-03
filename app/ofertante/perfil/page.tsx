@@ -25,7 +25,7 @@ export default function OfertantePerfilPage() {
 
   // Perfil
   const [nombre, setNombre] = useState('');
-  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('mujeres');
+  const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('hombres');
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
   const [perfilError, setPerfilError] = useState('');
   const [perfilOk, setPerfilOk] = useState('');
@@ -71,7 +71,7 @@ export default function OfertantePerfilPage() {
 
     setPerfil(data);
     setNombre(data?.nombre_comercial || '');
-    setPublicoObjetivo(data?.publico_objetivo === 'hombres' ? 'hombres' : 'mujeres');
+    setPublicoObjetivo(data?.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres');
     setLoading(false);
   };
 
@@ -308,17 +308,6 @@ export default function OfertantePerfilPage() {
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-dark-900 p-1 max-w-sm">
             <button
               type="button"
-              onClick={() => setPublicoObjetivo('mujeres')}
-              className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                publicoObjetivo === 'mujeres'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Mujeres
-            </button>
-            <button
-              type="button"
               onClick={() => setPublicoObjetivo('hombres')}
               className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                 publicoObjetivo === 'hombres'
@@ -327,6 +316,17 @@ export default function OfertantePerfilPage() {
               }`}
             >
               Hombres
+            </button>
+            <button
+              type="button"
+              onClick={() => setPublicoObjetivo('mujeres')}
+              className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                publicoObjetivo === 'mujeres'
+                  ? 'bg-rose-600 text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Mujeres
             </button>
           </div>
           <p className="text-[10px] text-zinc-500 mt-1">

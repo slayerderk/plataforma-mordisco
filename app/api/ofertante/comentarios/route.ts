@@ -50,9 +50,7 @@ export async function GET() {
 
   const { data: comentarios, error } = await service
     .from('comentarios')
-    .select(
-      'id, anuncio_id, usuario_id, contenido, activo, created_at, anuncio:anuncios(titulo), usuario:perfiles(nombre_comercial)'
-    )
+    .select('*, anuncio:anuncios(titulo)')
     .in('anuncio_id', ids)
     .order('created_at', { ascending: false })
     .limit(500);

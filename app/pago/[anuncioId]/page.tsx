@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { requireOfertanteSession } from '@/lib/supabase/ofertante';
-import { formatPrice } from '@/lib/utils';
+import { convertImageToWebP, formatPrice } from '@/lib/utils';
 
 export default function PagoPage() {
   return (
@@ -311,11 +311,27 @@ function PagoContent() {
     try {
       const user = await requireOfertanteSession(supabase, router, `/pago/${anuncioId}`);
 
-      // 1. Subir voucher a bucket 'comprobantes'
-      const fileName = `${user.id}/${anuncioId}/${Date.now()}-${voucherFile.name}`;
+      // 1. Convertir el comprobante a WebP para que pese menos y se suba más rápido.
+      let archivoComprobante = voucherFile;
+      try {
+        archivoComprobante = await convertImageToWebP(voucherFile, 0.95);
+      } catch {
+        // Si el navegador no puede convertirla, se sube el archivo original.
+      }
+
+      const extension =
+        archivoComprobante.type === 'image/webp'
+          ? 'webp'
+          : (voucherFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const fileName = `${user.id}/${anuncioId}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${extension}`;
       const { error: uploadErr } = await supabase.storage
         .from('comprobantes')
-        .upload(fileName, voucherFile, { upsert: true });
+        .upload(fileName, archivoComprobante, {
+          upsert: true,
+          contentType: archivoComprobante.type || 'application/octet-stream',
+        });
 
       if (uploadErr) throw uploadErr;
 

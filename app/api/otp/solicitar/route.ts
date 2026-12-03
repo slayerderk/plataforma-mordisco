@@ -95,6 +95,7 @@ export async function POST(request: NextRequest) {
           perfil?.nombre_comercial || nombre || 'Ofertante Mordisco',
         telefono: perfil?.telefono || telefono,
         telefono_verificado: Boolean(perfil?.telefono_verificado),
+        ...(perfil ? {} : { publico_objetivo: 'hombres' }),
         codigo_otp: codigoHash,
         otp_expira: expira,
         otp_intentos: 0,

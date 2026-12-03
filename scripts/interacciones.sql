@@ -1,6 +1,10 @@
 -- ============================================================================
 -- MORDISCO - INTERACCIONES P1
 -- Ejecutar después de scripts/security_p0.sql.
+--
+-- Si la tabla comentarios ya existía antes de esta versión, ejecutar también
+-- scripts/comentarios_nombre_autor.sql para agregar nombre_autor y el límite
+-- anti-spam.
 -- ============================================================================
 
 create table if not exists public.anuncio_likes (
@@ -16,8 +20,14 @@ create table if not exists public.comentarios (
   anuncio_id uuid not null references public.anuncios(id) on delete cascade,
   usuario_id uuid not null references auth.users(id) on delete cascade,
   contenido text not null check (char_length(contenido) between 1 and 500),
+  nombre_autor text,
   activo boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint comentarios_nombre_autor_check
+    check (
+      nombre_autor is null
+      or char_length(btrim(nombre_autor)) between 1 and 40
+    )
 );
 
 create table if not exists public.favoritos (
@@ -30,6 +40,7 @@ create table if not exists public.favoritos (
 
 create index if not exists idx_anuncio_likes_anuncio on public.anuncio_likes(anuncio_id);
 create index if not exists idx_comentarios_anuncio on public.comentarios(anuncio_id, created_at desc);
+create index if not exists idx_comentarios_usuario on public.comentarios(usuario_id, created_at desc);
 create index if not exists idx_favoritos_usuario on public.favoritos(usuario_id, created_at desc);
 
 alter table public.anuncio_likes enable row level security;
@@ -39,6 +50,49 @@ alter table public.favoritos enable row level security;
 revoke all on public.anuncio_likes, public.comentarios, public.favoritos from anon, authenticated;
 grant select on public.anuncio_likes, public.comentarios, public.favoritos to anon, authenticated;
 grant insert, delete on public.anuncio_likes, public.comentarios, public.favoritos to authenticated;
+
+-- Límite anti-spam: 1 comentario cada 30 segundos y 20 por día por usuario.
+create or replace function public.limitar_comentarios()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_ultimo timestamptz;
+  v_ultimas_24h integer;
+begin
+  select max(created_at)
+    into v_ultimo
+  from public.comentarios
+  where usuario_id = new.usuario_id;
+
+  if v_ultimo is not null and v_ultimo > now() - interval '30 seconds' then
+    raise exception 'Espera 30 segundos antes de comentar de nuevo.';
+  end if;
+
+  select count(*)
+    into v_ultimas_24h
+  from public.comentarios
+  where usuario_id = new.usuario_id
+    and created_at >= now() - interval '24 hours';
+
+  if v_ultimas_24h >= 20 then
+    raise exception 'Alcanzaste el límite de 20 comentarios por día.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_limitar_comentarios on public.comentarios;
+
+create trigger trg_limitar_comentarios
+  before insert on public.comentarios
+  for each row
+  execute function public.limitar_comentarios();
+
+revoke all on function public.limitar_comentarios() from public;
 
 drop policy if exists "Lectura publica de likes" on public.anuncio_likes;
 create policy "Lectura publica de likes" on public.anuncio_likes

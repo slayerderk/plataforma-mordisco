@@ -47,7 +47,7 @@ export default function ModeracionAdminPage() {
     const [comentariosRes, anunciosRes, usuariosRes] = await Promise.all([
       supabase
         .from('comentarios')
-        .select('*, anuncio:anuncios(titulo), usuario:perfiles(nombre_comercial)')
+        .select('*, anuncio:anuncios(titulo)')
         .order('created_at', { ascending: false })
         .limit(500),
       supabase
@@ -373,12 +373,15 @@ export default function ModeracionAdminPage() {
               >
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-zinc-500 mb-1">
-                    {comentario.usuario?.nombre_comercial || 'Usuario'} ·{' '}
+                    {comentario.nombre_autor || 'Anónimo'} ·{' '}
                     {comentario.anuncio?.titulo || 'Anuncio'} ·{' '}
                     {formatDate(comentario.created_at)}
                   </p>
                   <p className="text-sm text-zinc-200 whitespace-pre-line">{comentario.contenido}</p>
-                  <p className="text-[10px] mt-2 text-zinc-500">
+                  <p className="text-[10px] mt-2 text-zinc-500 font-mono break-all">
+                    ID autor: {comentario.usuario_id}
+                  </p>
+                  <p className="text-[10px] mt-1 text-zinc-500">
                     {comentario.activo ? 'Visible' : 'Oculto'}
                   </p>
                 </div>

@@ -22,12 +22,16 @@ export default function LocationCombobox({
   onChange,
   loading = false,
   error = '',
+  onlyLevel,
+  placeholder = 'Ubicación: distrito, provincia o departamento...',
 }: {
   options: UbigeoOption[];
   value: UbigeoOption | null;
   onChange: (option: UbigeoOption | null) => void;
   loading?: boolean;
   error?: string;
+  onlyLevel?: UbigeoLevel;
+  placeholder?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -36,8 +40,8 @@ export default function LocationCombobox({
   const [highlighted, setHighlighted] = useState(0);
 
   useEffect(() => {
-    setQuery(value?.path || '');
-  }, [value?.path]);
+    if (!open) setQuery(value?.path || '');
+  }, [value?.path, open]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -51,13 +55,20 @@ export default function LocationCombobox({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [value?.path]);
 
+  const baseOptions = useMemo(
+    () => (onlyLevel ? options.filter((option) => option.level === onlyLevel) : options),
+    [options, onlyLevel]
+  );
+
   const matches = useMemo(() => {
     const normalized = normalizarTexto(query);
     const tokens = normalized.split(' ').filter(Boolean);
 
     const base = tokens.length === 0
-      ? options.filter((option) => option.level === 'departamento')
-      : options.filter((option) => tokens.every((token) => option.searchText.includes(token)));
+      ? onlyLevel
+        ? []
+        : options.filter((option) => option.level === 'departamento')
+      : baseOptions.filter((option) => tokens.every((token) => option.searchText.includes(token)));
 
     const scored = base
       .map((option) => {
@@ -83,7 +94,7 @@ export default function LocationCombobox({
       .sort((a, b) => a.score - b.score || a.option.path.localeCompare(b.option.path, 'es'));
 
     return scored.slice(0, 15).map((item) => item.option);
-  }, [options, query]);
+  }, [baseOptions, onlyLevel, options, query]);
 
   const selectOption = (option: UbigeoOption) => {
     setQuery(option.path);
@@ -107,7 +118,7 @@ export default function LocationCombobox({
           ref={inputRef}
           type="text"
           value={query}
-          placeholder="Ubicación: distrito, provincia o departamento..."
+          placeholder={placeholder}
           onChange={(event) => {
             const next = event.target.value;
             setQuery(next);
@@ -167,13 +178,17 @@ export default function LocationCombobox({
             <div className="px-4 py-3 text-xs text-rose-400">{error}</div>
           ) : matches.length === 0 ? (
             <div className="px-4 py-3 text-xs text-zinc-400">
-              No encontré esa ubicación. Prueba con otro distrito, provincia o departamento.
+              {onlyLevel && !normalizarTexto(query)
+                ? `Escribe el nombre del ${LEVEL_LABEL[onlyLevel].toLowerCase()}...`
+                : 'No encontré esa ubicación. Prueba con otro distrito, provincia o departamento.'}
             </div>
           ) : (
             <div className="max-h-80 overflow-y-auto py-1">
               <div className="px-4 pt-2 pb-1 text-[10px] uppercase tracking-wider font-bold text-zinc-500">
                 {!normalizarTexto(query)
-                  ? 'Departamentos'
+                  ? onlyLevel
+                    ? `${LEVEL_LABEL[onlyLevel]}s`
+                    : 'Departamentos'
                   : `${matches.length} ubicaciones encontradas`}
               </div>
               {matches.map((option, index) => (
@@ -214,10 +229,19 @@ export default function LocationCombobox({
       )}
 
       <p className="text-[10px] text-zinc-500 mt-1.5">
-        Escribe un distrito, provincia o departamento (ej.{' '}
-        <span className="text-zinc-300 font-semibold">Pillco Marca</span> o{' '}
-        <span className="text-zinc-300 font-semibold">Huánuco</span>) y verás las opciones con su
-        ruta completa.
+        {onlyLevel ? (
+          <>
+            Escribe el nombre del {LEVEL_LABEL[onlyLevel].toLowerCase()} y selecciona una opción de
+            la lista.
+          </>
+        ) : (
+          <>
+            Escribe un distrito, provincia o departamento (ej.{' '}
+            <span className="text-zinc-300 font-semibold">Pillco Marca</span> o{' '}
+            <span className="text-zinc-300 font-semibold">Huánuco</span>) y verás las opciones con su
+            ruta completa.
+          </>
+        )}
       </p>
     </div>
   );

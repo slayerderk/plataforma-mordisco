@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, Heart, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { ensureAnonymousSession } from '@/lib/supabase/anonymous';
+import { formatDistritoProvincia } from '@/lib/utils';
 import AdCard from '@/components/AdCard';
 
 export default function FavoritosPage() {
@@ -28,7 +29,7 @@ export default function FavoritosPage() {
           created_at,
           anuncio:anuncios(
             *,
-            distrito:distritos(name),
+            distrito:distritos(name, provincia:provincias(name)),
             usuario:perfiles(telefono_verificado),
             anuncio_etiquetas(etiqueta_id, etiquetas(nombre))
           )
@@ -92,7 +93,10 @@ export default function FavoritosPage() {
               titulo={ad.titulo}
               edad={ad.edad}
               modalidad={ad.modalidad}
-              distrito_nombre={ad.distrito?.name}
+              distrito_nombre={formatDistritoProvincia(
+                ad.distrito?.name,
+                ad.distrito?.provincia?.name
+              )}
               fotos={ad.fotos || []}
               es_vip={ad.es_vip}
               total_likes={ad.total_likes}

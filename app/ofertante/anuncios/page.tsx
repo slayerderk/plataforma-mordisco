@@ -10,6 +10,7 @@ import {
   Eye,
   Heart,
   Loader2,
+  MapPin,
   MousePointerClick,
   Pause,
   Play,
@@ -19,8 +20,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import MudarUbicacionModal from '@/components/MudarUbicacionModal';
 import { formatDate } from '@/lib/utils';
-import { adEstaVencido, daysUntil, precioPlan, vigenciaLabel } from '@/lib/ofertante-utils';
+import {
+  adEstaVencido,
+  daysUntil,
+  diasParaRepublicar,
+  fechaHabilitadaRepublicar,
+  precioPlan,
+  vigenciaLabel,
+} from '@/lib/ofertante-utils';
 
 export default function OfertanteAnunciosPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -31,6 +40,9 @@ export default function OfertanteAnunciosPage() {
   const [working, setWorking] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [userId, setUserId] = useState('');
+  const [diasEsperaRepublicar, setDiasEsperaRepublicar] = useState(0);
+  const [mudarAd, setMudarAd] = useState<any | null>(null);
 
   const cargar = async () => {
     setLoading(true);
@@ -45,13 +57,30 @@ export default function OfertanteAnunciosPage() {
       return;
     }
 
-    const { data: ads, error: adsError } = await supabase
-      .from('anuncios')
-      .select(
-        '*, plan:planes(nombre, precio, dias_duracion, es_destacado), distrito:distritos(name, provincia:provincias(name, departamento:departamentos(name)))'
-      )
-      .eq('usuario_id', user.id)
-      .order('created_at', { ascending: false });
+    setUserId(user.id);
+
+    const [adsRes, configRes] = await Promise.all([
+      supabase
+        .from('anuncios')
+        .select(
+          '*, plan:planes(nombre, precio, dias_duracion, es_destacado), distrito:distritos(name, provincia:provincias(name, departamento:departamentos(name)))'
+        )
+        .eq('usuario_id', user.id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('configuracion_admin')
+        .select('dias_espera_republicar')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    const { data: ads, error: adsError } = adsRes;
+
+    if (configRes.data) {
+      setDiasEsperaRepublicar(
+        Math.max(0, Number(configRes.data.dias_espera_republicar) || 0)
+      );
+    }
 
     if (adsError) {
       setError(adsError.message);
@@ -157,11 +186,13 @@ export default function OfertanteAnunciosPage() {
         setError(`Debes esperar ${data?.dias_restantes || 0} día(s) para republicar.`);
       } else if (code === 'sin_pago_aprobado') {
         setError('Este anuncio todavía no tiene un pago aprobado. Completa el pago para publicarlo.');
+      } else if (code === 'vencido') {
+        setError('Este anuncio está vencido. Usa “Renovar” para activarlo con un nuevo periodo.');
       } else {
         setError(data?.error || rpcError?.message || 'No se pudo republicar el anuncio.');
       }
     } else {
-      setMessage('Anuncio republicado y vigencia renovada.');
+      setMessage('Anuncio republicado. Ahora aparece primero en el inicio.');
       await cargar();
     }
 
@@ -268,6 +299,10 @@ export default function OfertanteAnunciosPage() {
             const dias = daysUntil(ad.vigente_hasta);
             const porVencer = !vencido && dias !== null && dias >= 0 && dias <= 3;
             const ocupado = working === ad.id;
+            const puedeRepublicar = pagosAprobados.has(ad.id) || precioPlan(ad.plan) <= 0;
+            const diasRepublicar = diasParaRepublicar(ad, diasEsperaRepublicar);
+            const republicarDisponible = diasRepublicar <= 0;
+            const fechaRepublicar = fechaHabilitadaRepublicar(ad, diasEsperaRepublicar);
 
             return (
               <div
@@ -351,6 +386,18 @@ export default function OfertanteAnunciosPage() {
                       Ver
                     </Link>
 
+                    {ad.modalidad === 'presencial' && (
+                      <button
+                        type="button"
+                        onClick={() => setMudarAd(ad)}
+                        disabled={ocupado}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 text-sky-300 text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        Mudarse
+                      </button>
+                    )}
+
                     {pendientePago && (
                       <Link
                         href={`/pago/${ad.id}?plan=${ad.plan_id}`}
@@ -383,15 +430,24 @@ export default function OfertanteAnunciosPage() {
                           {ad.activo ? 'Pausar' : 'Activar'}
                         </button>
 
-                        {pagosAprobados.has(ad.id) && (
+                        {puedeRepublicar && (
                           <button
                             type="button"
                             onClick={() => handleRepublish(ad)}
-                            disabled={ocupado}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-600/20 hover:bg-brand-600/30 border border-brand-500/30 text-brand-300 text-xs font-semibold transition-colors disabled:opacity-50"
+                            disabled={ocupado || !republicarDisponible}
+                            title={
+                              republicarDisponible
+                                ? 'Volver a subir el anuncio al inicio'
+                                : fechaRepublicar
+                                  ? `Disponible desde ${fechaRepublicar.toLocaleDateString('es-PE')}`
+                                  : 'Aún no disponible'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-600/20 hover:bg-brand-600/30 border border-brand-500/30 text-brand-300 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${ocupado ? 'animate-spin' : ''}`} />
-                            Republicar
+                            {republicarDisponible
+                              ? 'Republicar'
+                              : `Republicar en ${diasRepublicar} día${diasRepublicar === 1 ? '' : 's'}`}
                           </button>
                         )}
                       </>
@@ -432,6 +488,18 @@ export default function OfertanteAnunciosPage() {
             );
           })}
         </div>
+      )}
+
+      {mudarAd && userId && (
+        <MudarUbicacionModal
+          anuncio={mudarAd}
+          userId={userId}
+          onClose={() => setMudarAd(null)}
+          onSaved={async () => {
+            setMessage('Ubicación actualizada correctamente.');
+            await cargar();
+          }}
+        />
       )}
     </div>
   );
