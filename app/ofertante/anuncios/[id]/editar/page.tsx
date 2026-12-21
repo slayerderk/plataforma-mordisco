@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Loader2,
   MapPin,
+  Ruler,
   Save,
   Upload,
 } from 'lucide-react';
@@ -32,6 +33,8 @@ export default function EditarAnuncioPage() {
   const [edad, setEdad] = useState<number | ''>('');
   const [modalidad, setModalidad] = useState<'presencial' | 'virtual'>('presencial');
   const [publicoObjetivo, setPublicoObjetivo] = useState<'hombres' | 'mujeres'>('hombres');
+  const [referenciaUbicacion, setReferenciaUbicacion] = useState('');
+  const [talla, setTalla] = useState('');
   const [permitirComentarios, setPermitirComentarios] = useState(true);
 
   const [departamentos, setDepartamentos] = useState<any[]>([]);
@@ -129,6 +132,8 @@ export default function EditarAnuncioPage() {
       setEdad(ad.edad ?? '');
       setModalidad(ad.modalidad === 'virtual' ? 'virtual' : 'presencial');
       setPublicoObjetivo(ad.publico_objetivo === 'mujeres' ? 'mujeres' : 'hombres');
+      setReferenciaUbicacion((ad as any).referencia_ubicacion || '');
+      setTalla((ad as any).talla || '');
       setPermitirComentarios(ad.permitir_comentarios !== false);
       setDepartamentos(depsRes.data || []);
       setAllTags(tagsRes.data || []);
@@ -245,6 +250,16 @@ export default function EditarAnuncioPage() {
       return;
     }
 
+    if (modalidad === 'presencial' && referenciaUbicacion.trim().length > 60) {
+      setError('La referencia de ubicación debe tener máximo 60 caracteres.');
+      return;
+    }
+
+    if (talla.trim().length > 20) {
+      setError('La talla/estatura es muy larga.');
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -282,6 +297,9 @@ export default function EditarAnuncioPage() {
           modalidad,
           publico_objetivo: publicoObjetivo,
           distrito_id: modalidad === 'presencial' ? selectedDist : null,
+          referencia_ubicacion:
+            modalidad === 'presencial' ? referenciaUbicacion.trim() || null : null,
+          talla: talla.trim() || null,
           permitir_comentarios: permitirComentarios,
           fotos: fotos.length > 0 ? fotos : ['/placeholder.jpg'],
           updated_at: new Date().toISOString(),
@@ -467,55 +485,74 @@ export default function EditarAnuncioPage() {
           </div>
 
           {modalidad === 'presencial' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl bg-dark-900 border border-white/5">
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Departamento</label>
-                <select
-                  value={selectedDep}
-                  onChange={(event) => handleDepartamentoChange(event.target.value)}
-                  className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white"
-                >
-                  <option value="">Selecciona Departamento</option>
-                  {departamentos.map((dep) => (
-                    <option key={dep.id} value={dep.id}>
-                      {dep.name}
-                    </option>
-                  ))}
-                </select>
+            <div className="p-3 rounded-xl bg-dark-900 border border-white/5 flex flex-col gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Departamento</label>
+                  <select
+                    value={selectedDep}
+                    onChange={(event) => handleDepartamentoChange(event.target.value)}
+                    className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white"
+                  >
+                    <option value="">Selecciona Departamento</option>
+                    {departamentos.map((dep) => (
+                      <option key={dep.id} value={dep.id}>
+                        {dep.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Provincia</label>
+                  <select
+                    value={selectedProv}
+                    onChange={(event) => handleProvinciaChange(event.target.value)}
+                    disabled={!selectedDep}
+                    className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white disabled:opacity-40"
+                  >
+                    <option value="">Selecciona Provincia</option>
+                    {provincias.map((prov) => (
+                      <option key={prov.id} value={prov.id}>
+                        {prov.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Distrito *</label>
+                  <select
+                    value={selectedDist}
+                    onChange={(event) => setSelectedDist(event.target.value)}
+                    disabled={!selectedProv}
+                    className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white disabled:opacity-40"
+                  >
+                    <option value="">Selecciona Distrito</option>
+                    {distritos.map((dist) => (
+                      <option key={dist.id} value={dist.id}>
+                        {dist.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Provincia</label>
-                <select
-                  value={selectedProv}
-                  onChange={(event) => handleProvinciaChange(event.target.value)}
-                  disabled={!selectedDep}
-                  className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white disabled:opacity-40"
-                >
-                  <option value="">Selecciona Provincia</option>
-                  {provincias.map((prov) => (
-                    <option key={prov.id} value={prov.id}>
-                      {prov.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Distrito *</label>
-                <select
-                  value={selectedDist}
-                  onChange={(event) => setSelectedDist(event.target.value)}
-                  disabled={!selectedProv}
-                  className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white disabled:opacity-40"
-                >
-                  <option value="">Selecciona Distrito</option>
-                  {distritos.map((dist) => (
-                    <option key={dist.id} value={dist.id}>
-                      {dist.name}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-[11px] text-zinc-400 mb-1">
+                  Referencia de ubicación <span className="text-zinc-500">(opcional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={referenciaUbicacion}
+                  onChange={(event) => setReferenciaUbicacion(event.target.value.slice(0, 60))}
+                  maxLength={60}
+                  placeholder="Ej. Cerca al parque principal, referencia para llegar"
+                  className="w-full bg-dark-950 border border-white/10 rounded-lg p-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
+                />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Solo visible en modalidad presencial. Máx. 60 caracteres ({referenciaUbicacion.length}/60).
+                </p>
               </div>
             </div>
           )}
@@ -561,6 +598,21 @@ export default function EditarAnuncioPage() {
               </div>
             </div>
           )}
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1 flex items-center gap-1.5">
+              <Ruler className="w-3.5 h-3.5 text-brand-400" />
+              Talla / estatura <span className="text-zinc-500 font-normal">(opcional)</span>
+            </label>
+            <input
+              type="text"
+              value={talla}
+              onChange={(event) => setTalla(event.target.value.slice(0, 20))}
+              maxLength={20}
+              placeholder="Ej. 162cm"
+              className="w-full max-w-xs bg-dark-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-brand-500"
+            />
+          </div>
 
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs text-zinc-300 font-medium">Permitir comentarios</span>

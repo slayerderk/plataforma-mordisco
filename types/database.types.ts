@@ -58,6 +58,8 @@ export type Database = {
           permitir_comentarios: boolean | null
           plan_id: string | null
           publico_objetivo: string
+          referencia_ubicacion: string | null
+          talla: string | null
           titulo: string
           total_clics_telegram: number | null
           total_clics_whatsapp: number | null
@@ -81,6 +83,8 @@ export type Database = {
           permitir_comentarios?: boolean | null
           plan_id?: string | null
           publico_objetivo?: string
+          referencia_ubicacion?: string | null
+          talla?: string | null
           titulo: string
           total_clics_telegram?: number | null
           total_clics_whatsapp?: number | null
@@ -104,6 +108,8 @@ export type Database = {
           permitir_comentarios?: boolean | null
           plan_id?: string | null
           publico_objetivo?: string
+          referencia_ubicacion?: string | null
+          talla?: string | null
           titulo?: string
           total_clics_telegram?: number | null
           total_clics_whatsapp?: number | null

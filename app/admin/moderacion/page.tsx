@@ -53,7 +53,7 @@ export default function ModeracionAdminPage() {
       supabase
         .from('anuncios')
         .select(
-          'id, titulo, activo, es_vip, modalidad, created_at, vigente_hasta, usuario_id, usuario:perfiles(nombre_comercial, telefono), plan:planes(nombre), distrito:distritos(name)'
+          'id, titulo, activo, es_vip, modalidad, publico_objetivo, referencia_ubicacion, talla, created_at, vigente_hasta, usuario_id, usuario:perfiles(nombre_comercial, telefono), plan:planes(nombre), distrito:distritos(name), anuncio_etiquetas(etiquetas(nombre))'
         )
         .order('created_at', { ascending: false })
         .limit(500),
@@ -451,12 +451,39 @@ export default function ModeracionAdminPage() {
                     {anuncio.usuario?.nombre_comercial || 'Ofertante'} ·{' '}
                     {anuncio.usuario?.telefono || 'Sin celular'} ·{' '}
                     {anuncio.plan?.nombre || 'Sin plan'} ·{' '}
-                    {anuncio.distrito?.name || 'Virtual'}
+                    {anuncio.modalidad === 'virtual' ? 'Virtual' : anuncio.distrito?.name || 'Presencial'}
                   </p>
                   <p className="text-[10px] text-zinc-500 mt-1">
                     Creado {formatDate(anuncio.created_at)}
                     {anuncio.vigente_hasta ? ` · Vence ${formatDate(anuncio.vigente_hasta)}` : ''}
                   </p>
+
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-white/5 border border-white/5 p-2">
+                      <p className="text-zinc-500 font-semibold mb-0.5">Lugar de encuentro / referencia</p>
+                      <p className="text-zinc-200">
+                        {anuncio.modalidad === 'virtual'
+                          ? 'Virtual'
+                          : anuncio.referencia_ubicacion?.trim() || 'Sin referencia'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-white/5 border border-white/5 p-2">
+                      <p className="text-zinc-500 font-semibold mb-0.5">Talla / estatura</p>
+                      <p className="text-zinc-200">{anuncio.talla?.trim() || 'No indicada'}</p>
+                    </div>
+                    <div className="rounded-lg bg-white/5 border border-white/5 p-2 sm:col-span-2">
+                      <p className="text-zinc-500 font-semibold mb-0.5">Características / servicios (etiquetas)</p>
+                      <p className="text-zinc-200">
+                        {(anuncio.anuncio_etiquetas || [])
+                          .map((rel: any) => rel?.etiquetas?.nombre)
+                          .filter(Boolean)
+                          .join(', ') || 'Sin etiquetas'}
+                      </p>
+                      <p className="mt-1 text-[10px] text-zinc-500">
+                        Nota: “lugar de encuentro” y “tipo de servicio” se separarán cuando las etiquetas se agrupen desde Admin.
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 flex-shrink-0">

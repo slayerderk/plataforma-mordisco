@@ -16,6 +16,8 @@ import {
   Eye,
   CheckCircle2,
   Clock,
+  Ruler,
+  ExternalLink,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { ensureAnonymousSession } from '@/lib/supabase/anonymous';
@@ -305,6 +307,17 @@ export default function AnuncioDetailPage() {
   const etiquetasAnuncio: string[] = (anuncio.anuncio_etiquetas || [])
     .map((rel: any) => rel.etiquetas?.nombre)
     .filter((nombre: any): nombre is string => Boolean(nombre));
+  const referenciaUbicacion =
+    typeof anuncio.referencia_ubicacion === 'string' ? anuncio.referencia_ubicacion.trim() : '';
+  const talla = typeof anuncio.talla === 'string' ? anuncio.talla.trim() : '';
+  const ubicacionTexto = formatDistritoProvincia(
+    anuncio.distrito?.name,
+    anuncio.distrito?.provincia?.name
+  );
+  const mapsQuery = [ubicacionTexto, referenciaUbicacion].filter(Boolean).join(', ');
+  const mapsUrl = mapsQuery
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`
+    : '';
 
   return (
     <div className="max-w-5xl mx-auto px-4 lg:px-8 py-6">
@@ -423,6 +436,27 @@ export default function AnuncioDetailPage() {
             <p className="text-zinc-200 text-sm leading-relaxed whitespace-pre-line">{anuncio.descripcion}</p>
           </div>
 
+          {anuncio.modalidad === 'presencial' && referenciaUbicacion && (
+            <div className="glass-panel p-4 rounded-xl border border-white/10">
+              <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-400 mb-2">Referencia de ubicación</h3>
+              <p className="text-zinc-200 text-sm leading-relaxed">{referenciaUbicacion}</p>
+              {mapsUrl && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-brand-300 hover:text-brand-200 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Ver referencia en Maps
+                </a>
+              )}
+              <p className="mt-1 text-[10px] text-zinc-500">
+                Referencia aproximada indicada por el anunciante.
+              </p>
+            </div>
+          )}
+
           {/* Etiquetas / características del servicio (después de la descripción) */}
           {etiquetasAnuncio.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -435,6 +469,16 @@ export default function AnuncioDetailPage() {
                   {etiqueta}
                 </span>
               ))}
+            </div>
+          )}
+
+          {talla && (
+            <div className="flex items-center gap-2 text-sm text-zinc-200">
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 border border-white/10 text-brand-300">
+                <Ruler className="w-4 h-4" />
+              </span>
+              <span className="text-[11px] font-semibold text-zinc-400">Talla / estatura:</span>
+              <span className="font-semibold text-white">{talla}</span>
             </div>
           )}
 
