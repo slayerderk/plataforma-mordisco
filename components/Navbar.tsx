@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Menu,
   X,
-  Sparkles,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -185,6 +184,13 @@ export default function Navbar() {
               className="px-3 py-2 rounded-lg text-zinc-200 hover:bg-white/5 font-medium"
             >
               Planes & Tarifas
+            </Link>
+            <Link
+              href="/favoritos"
+              onClick={() => setMobileMenuOpen(false)}
+              className="px-3 py-2 rounded-lg text-zinc-200 hover:bg-white/5 font-medium"
+            >
+              Favoritos
             </Link>
             <Link
               href="/ofertante"

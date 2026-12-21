@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Search, MapPin, Globe, Sparkles, ChevronRight, CheckCircle2, Layers } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -10,7 +10,7 @@ import { normalizarTexto, useUbigeo, type UbigeoOption } from '@/lib/ubigeo';
 import { formatDistritoProvincia, formatPrice, getPlanBeneficios } from '@/lib/utils';
 
 export default function HomePage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const { options: ubicaciones, districtById, loading: cargandoUbigeo, error: ubigeoError } = useUbigeo();
 
   // Search & Filter State
@@ -25,39 +25,60 @@ export default function HomePage() {
   const [planes, setPlanes] = useState<any[]>([]);
   const [anuncios, setAnuncios] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Initial Data Load (Etiquetas, Planes, Anuncios)
   useEffect(() => {
+    let active = true;
+
     async function initData() {
       setLoading(true);
+      setLoadError('');
 
-      const [etqsRes, planesRes, adsRes] = await Promise.all([
-        supabase.from('etiquetas').select('id, nombre').eq('activo', true).order('orden'),
-        supabase.from('planes').select('*').eq('activo', true).order('orden'),
-        supabase
-          .from('anuncios')
-          .select(`
-            *,
-            distrito:distritos(name, provincia:provincias(name)),
-            usuario:perfiles(telefono_verificado),
-            anuncio_etiquetas(etiqueta_id, etiquetas(nombre))
-          `)
-          .eq('activo', true)
-          .or(`vigente_hasta.is.null,vigente_hasta.gte.${new Date().toISOString()}`)
-          .order('es_vip', { ascending: false })
-          .order('ultima_republicacion', { ascending: false, nullsFirst: false })
-          .order('created_at', { ascending: false }),
-      ]);
+      try {
+        const [etqsRes, planesRes, adsRes] = await Promise.all([
+          supabase.from('etiquetas').select('id, nombre').eq('activo', true).order('orden'),
+          supabase.from('planes').select('*').eq('activo', true).order('orden'),
+          supabase
+            .from('anuncios')
+            .select(`
+              *,
+              distrito:distritos(name, provincia:provincias(name)),
+              usuario:perfiles(telefono_verificado),
+              anuncio_etiquetas(etiqueta_id, etiquetas(nombre))
+            `)
+            .eq('activo', true)
+            .or(`vigente_hasta.is.null,vigente_hasta.gte.${new Date().toISOString()}`)
+            .order('es_vip', { ascending: false })
+            .order('ultima_republicacion', { ascending: false, nullsFirst: false })
+            .order('created_at', { ascending: false }),
+        ]);
 
-      if (etqsRes.data) setEtiquetas(etqsRes.data);
-      if (planesRes.data) setPlanes(planesRes.data);
-      if (adsRes.data) setAnuncios(adsRes.data);
+        if (!active) return;
 
-      setLoading(false);
+        if (etqsRes.data) setEtiquetas(etqsRes.data);
+        if (planesRes.data) setPlanes(planesRes.data);
+        if (adsRes.data) setAnuncios(adsRes.data);
+
+        const firstError = adsRes.error || planesRes.error || etqsRes.error;
+        if (firstError) {
+          setLoadError(firstError.message || 'No se pudieron cargar los datos desde Supabase.');
+        }
+      } catch (err: any) {
+        if (active) {
+          setLoadError(err?.message || 'Error de conexión con Supabase.');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     }
 
     initData();
-  }, []);
+
+    return () => {
+      active = false;
+    };
+  }, [supabase]);
 
   // Recordar qué género busca el visitante (Mujeres por defecto).
   useEffect(() => {
@@ -283,6 +304,14 @@ export default function HomePage() {
           <div className="py-20 flex flex-col items-center justify-center">
             <div className="w-10 h-10 border-4 border-brand-500 border-t-transparent rounded-full animate-spin mb-3" />
             <p className="text-xs text-zinc-400">Cargando anuncios...</p>
+          </div>
+        ) : loadError ? (
+          <div className="glass-panel p-8 rounded-2xl border border-rose-500/30 text-center max-w-xl mx-auto">
+            <h3 className="text-base font-bold text-rose-400 mb-2">No se pudieron cargar los anuncios</h3>
+            <p className="text-xs text-zinc-300 mb-2">{loadError}</p>
+            <p className="text-[11px] text-zinc-500">
+              Verifica las variables de Supabase en <code className="text-zinc-300">.env</code> y que las tablas y políticas RLS estén creadas.
+            </p>
           </div>
         ) : filteredAnuncios.length === 0 ? (
           <div className="glass-panel p-12 rounded-2xl text-center max-w-lg mx-auto">

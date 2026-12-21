@@ -1,5 +1,4 @@
 import React from 'react';
-import Link from 'next/link';
 import { Flame, Shield } from 'lucide-react';
 
 export default function Footer() {

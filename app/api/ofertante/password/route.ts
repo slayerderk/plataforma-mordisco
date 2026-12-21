@@ -61,11 +61,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const verificador = createSupabaseClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    if (!url || !anonKey) {
+      return NextResponse.json(
+        { ok: false, error: 'Faltan variables de configuración de Supabase.' },
+        { status: 500 }
+      );
+    }
+
+    const verificador = createSupabaseClient(url, anonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
 
     const { error: credencialError } = telefono
       ? await verificador.auth.signInWithPassword({ phone: telefono, password: actual })

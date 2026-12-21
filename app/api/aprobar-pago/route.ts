@@ -3,14 +3,28 @@ import { createClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { aprobarPago } from '@/lib/pagos';
 
-const supabase =
-  createServiceClient() ||
-  createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
-
 export async function GET(request: NextRequest) {
+  const service = createServiceClient();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  const supabase =
+    service || (url && anonKey ? createClient(url, anonKey) : null);
+
+  if (!supabase) {
+    return new NextResponse(
+      renderHtml(
+        'Configuración incompleta',
+        'Faltan variables de Supabase en el servidor para validar el enlace de aprobación.',
+        false
+      ),
+      {
+        status: 500,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const token = searchParams.get('token');
 
@@ -63,7 +77,6 @@ export async function GET(request: NextRequest) {
   }
 
   // 2. Activar el pago con la lógica de servidor compartida.
-  const service = createServiceClient();
   if (!service) {
     return new NextResponse(
       renderHtml(

@@ -14,12 +14,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Pago no indicado.' }, { status: 400 });
     }
 
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     const supabase =
-      createServiceClient() ||
-      createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+      createServiceClient() || (url && anonKey ? createClient(url, anonKey) : null);
+
+    if (!supabase) {
+      return NextResponse.json(
+        { success: false, error: 'Faltan variables de configuración de Supabase.' },
+        { status: 500 }
       );
+    }
 
     const { data: pago, error } = await supabase
       .from('pagos')

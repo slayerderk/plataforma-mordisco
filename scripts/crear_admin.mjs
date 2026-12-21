@@ -20,12 +20,12 @@ function loadEnvFile(file) {
 }
 
 const env = {
-  ...loadEnvFile('.env.local'),
   ...loadEnvFile('.env'),
+  ...loadEnvFile('.env.local'),
   ...process.env,
 };
 
-const url = env.NEXT_PUBLIC_SUPABASE_URL;
+const url = env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL;
 const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!url || !serviceKey) {

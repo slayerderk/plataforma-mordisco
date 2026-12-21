@@ -14,9 +14,11 @@ export default async function LoginPage({
   const initialError =
     params.error === 'sin_permiso'
       ? 'Esta cuenta no tiene permisos de administrador.'
-      : params.error === 'anonimo'
-        ? 'Debes iniciar sesion como ofertante para publicar o pagar.'
-        : '';
+      : params.error === 'cuenta_inactiva'
+        ? 'Tu cuenta está desactivada. Contacta al administrador.'
+        : params.error === 'anonimo'
+          ? 'Debes iniciar sesion como ofertante para publicar o pagar.'
+          : '';
 
   return <LoginForm initialError={initialError} initialMode={mode} nextPath={nextPath} />;
 }
